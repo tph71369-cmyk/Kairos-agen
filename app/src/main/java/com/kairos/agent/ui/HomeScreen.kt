@@ -173,6 +173,8 @@ fun HomeScreen(
     onOpenFileAssistant: () -> Unit = {},
     onOpenResearchWorkflows: () -> Unit = {},
     onOpenDailyPlanner: () -> Unit = {},
+    onOpenTimeArchaeologist: () -> Unit = {},
+    onOpenPrivacySentinel: () -> Unit = {},
     assistantName: String = com.kairos.agent.core.AgentConfig.DEFAULT_ASSISTANT_NAME,
     modifier: Modifier = Modifier
 ) {
@@ -442,6 +444,12 @@ fun HomeScreen(
                 }
                 MoreSheetItem("Daily Planner", "Unified schedule, time-blocks & Where Was I?", Icons.Outlined.Schedule) {
                     showMoreSheet = false; onOpenDailyPlanner()
+                }
+                MoreSheetItem("Time Archaeologist", "On-device app timeline, charts & focus estimates", Icons.Outlined.Schedule) {
+                    showMoreSheet = false; onOpenTimeArchaeologist()
+                }
+                MoreSheetItem("Privacy Sentinel", "Live permissions, services & data-flow audit", Icons.Outlined.Shield) {
+                    showMoreSheet = false; onOpenPrivacySentinel()
                 }
                 MoreSheetItem("Memory & Knowledge", "View & manage learned context", Icons.Outlined.Memory) {
                     showMoreSheet = false; onOpenMemory()

@@ -93,6 +93,8 @@ object KairosRoutes {
     const val FILE_ASSISTANT = "file_assistant"
     const val RESEARCH_WORKFLOWS = "research_workflows"
     const val DAILY_PLANNER = "daily_planner"
+    const val TIME_ARCHAEOLOGIST = "time_archaeologist"
+    const val PRIVACY_SENTINEL = "privacy_sentinel"
 }
 
 private data class NavDestination(
@@ -453,6 +455,8 @@ fun KairosApp(
                                     onOpenFileAssistant = { navController.navigate(KairosRoutes.FILE_ASSISTANT) },
                                     onOpenResearchWorkflows = { navController.navigate(KairosRoutes.RESEARCH_WORKFLOWS) },
                                     onOpenDailyPlanner = { navController.navigate(KairosRoutes.DAILY_PLANNER) },
+                                    onOpenTimeArchaeologist = { navController.navigate(KairosRoutes.TIME_ARCHAEOLOGIST) },
+                                    onOpenPrivacySentinel = { navController.navigate(KairosRoutes.PRIVACY_SENTINEL) },
                                     assistantName = settings.effectiveAssistantName()
                                 )
                             }
@@ -542,6 +546,27 @@ fun KairosApp(
                                     onBack = { navController.popBackStack() }
                                 )
                             }
+                            composable(KairosRoutes.TIME_ARCHAEOLOGIST) {
+                                val app = context.applicationContext as com.kairos.agent.KairosApplication
+                                TimeArchaeologistScreen(
+                                    archaeologist = app.container.timeArchaeologist,
+                                    onBack = { navController.popBackStack() },
+                                    onOpenStudyCompanion = { navController.navigate(KairosRoutes.STUDY_COMPANION) },
+                                    onOpenStudyTimer = { navigateTop(KairosRoutes.TASKS) },
+                                    onOpenAppBlocking = { navController.navigate(KairosRoutes.APP_BLOCKING) },
+                                    onOpenDailyPlanner = { navController.navigate(KairosRoutes.DAILY_PLANNER) },
+                                    onOpenAnalytics = { navigateTop(KairosRoutes.ANALYTICS) }
+                                )
+                            }
+                            composable(KairosRoutes.PRIVACY_SENTINEL) {
+                                val app = context.applicationContext as com.kairos.agent.KairosApplication
+                                PrivacySentinelScreen(
+                                    sentinel = app.container.privacySentinel,
+                                    settings = settings,
+                                    onBack = { navController.popBackStack() },
+                                    onOpenKairosSettings = { navigateTop(KairosRoutes.SETTINGS) }
+                                )
+                            }
                             composable(KairosRoutes.ANALYTICS) {
                                 AnalyticsScreen(
                                     onOpenAppBlocking = { navController.navigate(KairosRoutes.APP_BLOCKING) },
@@ -549,7 +574,9 @@ fun KairosApp(
                                     onOpenDiagnostics = { navController.navigate(KairosRoutes.DIAGNOSTICS) },
                                     onOpenMemory = { navController.navigate(KairosRoutes.MEMORY) },
                                     onOpenAgentView = { navController.navigate(KairosRoutes.AGENT_VIEW) },
-                                    onOpenLogs = { viewModel.setDebugSheetVisible(true) }
+                                    onOpenLogs = { viewModel.setDebugSheetVisible(true) },
+                                    onOpenTimeArchaeologist = { navController.navigate(KairosRoutes.TIME_ARCHAEOLOGIST) },
+                                    onOpenPrivacySentinel = { navController.navigate(KairosRoutes.PRIVACY_SENTINEL) }
                                 )
                             }
                             composable(KairosRoutes.AGENT_VIEW) {
@@ -717,7 +744,9 @@ fun KairosApp(
                                         if (res.ok) true to "OK: ${res.status}"
                                         else false to "Failed: ${res.error}"
                                     },
-                                    onOpenStudyCompanion = { navController.navigate(KairosRoutes.STUDY_COMPANION) }
+                                    onOpenStudyCompanion = { navController.navigate(KairosRoutes.STUDY_COMPANION) },
+                                    onOpenTimeArchaeologist = { navController.navigate(KairosRoutes.TIME_ARCHAEOLOGIST) },
+                                    onOpenPrivacySentinel = { navController.navigate(KairosRoutes.PRIVACY_SENTINEL) }
                                 )
                             }
                             composable(KairosRoutes.SKILL_EDITOR) {

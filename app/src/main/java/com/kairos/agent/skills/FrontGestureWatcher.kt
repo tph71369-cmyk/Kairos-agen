@@ -234,6 +234,8 @@ object FrontGestureWatcher {
         cameraFgsActive = active
     }
 
+    fun isCameraForegroundServiceActive(): Boolean = cameraFgsActive
+
     fun setOnPipelineStoppedListener(listener: ((Boolean) -> Unit)?) {
         onPipelineStopped = listener
     }

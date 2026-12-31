@@ -17,8 +17,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.MonitorHeart
+import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.VerifiedUser
@@ -70,6 +72,8 @@ fun AnalyticsScreen(
     onOpenMemory: () -> Unit,
     onOpenAgentView: () -> Unit,
     onOpenLogs: () -> Unit,
+    onOpenTimeArchaeologist: () -> Unit = {},
+    onOpenPrivacySentinel: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -210,6 +214,24 @@ fun AnalyticsScreen(
 
             item(key = "analytics_links") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AetherStatusStrip(
+                        title = "Time Archaeologist",
+                        subtitle = "App timeline, hourly activity & focus estimates",
+                        icon = Icons.Outlined.History,
+                        iconTint = AetherAccentBright,
+                        onClick = onOpenTimeArchaeologist,
+                        trailing = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = AetherTextMuted) },
+                        modifier = Modifier.testTag("analytics_open_time_archaeologist")
+                    )
+                    AetherStatusStrip(
+                        title = "Privacy Sentinel",
+                        subtitle = "Live permissions, active services & data disclosures",
+                        icon = Icons.Outlined.Security,
+                        iconTint = AetherSuccess,
+                        onClick = onOpenPrivacySentinel,
+                        trailing = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = AetherTextMuted) },
+                        modifier = Modifier.testTag("analytics_open_privacy_sentinel")
+                    )
                     AetherStatusStrip(
                         title = "App Blocking",
                         subtitle = "Manage blocked apps & schedules",

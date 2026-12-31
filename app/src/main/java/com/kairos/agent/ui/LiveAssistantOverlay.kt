@@ -65,12 +65,14 @@ class LiveAssistantOverlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        _isServiceRunning.value = true
         ensureChannel()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
+                _isServiceRunning.value = false
                 overlay?.hide()
                 overlay = null
                 isOverlayShown = false
@@ -214,6 +216,7 @@ class LiveAssistantOverlayService : Service() {
     }
 
     override fun onDestroy() {
+        _isServiceRunning.value = false
         externalStatusListener = null
         cameraStatusListener = null
         gestureDebugListener = null
@@ -231,6 +234,13 @@ class LiveAssistantOverlayService : Service() {
         const val ACTION_STOP = "com.kairos.agent.overlay.STOP"
         const val ACTION_TOGGLE_EXPAND = "com.kairos.agent.overlay.TOGGLE"
         @Volatile var currentAssistantName: String = com.kairos.agent.core.AgentConfig.DEFAULT_ASSISTANT_NAME
+
+        private val _isServiceRunning = kotlinx.coroutines.flow.MutableStateFlow(false)
+        val isServiceRunning: kotlinx.coroutines.flow.StateFlow<Boolean> = _isServiceRunning
+
+        fun setRunningForTest(running: Boolean) {
+            _isServiceRunning.value = running
+        }
 
         fun canDrawOverlays(context: Context): Boolean = Settings.canDrawOverlays(context)
 

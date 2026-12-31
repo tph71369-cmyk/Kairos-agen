@@ -150,6 +150,8 @@ fun SettingsScreen(
     onSaveCloudAuthToken: (String) -> Unit = {},
     onTestCloudCallEndpoint: suspend (String, String) -> Pair<Boolean, String> = { _, _ -> false to "Not configured" },
     onOpenStudyCompanion: () -> Unit = {},
+    onOpenTimeArchaeologist: () -> Unit = {},
+    onOpenPrivacySentinel: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -358,7 +360,18 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.height(10.dp))
                         HorizontalDivider(color = com.kairos.agent.ui.theme.AetherBorder)
                         Spacer(modifier = Modifier.height(10.dp))
-                        val usageGranted = remember(context) {
+                        val settingsLifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+                        var usageRefreshTick by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+                        androidx.compose.runtime.DisposableEffect(settingsLifecycleOwner) {
+                            val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                                if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                                    usageRefreshTick++
+                                }
+                            }
+                            settingsLifecycleOwner.lifecycle.addObserver(observer)
+                            onDispose { settingsLifecycleOwner.lifecycle.removeObserver(observer) }
+                        }
+                        val usageGranted = remember(context, usageRefreshTick) {
                             com.kairos.agent.core.UsageAccessHelper.isUsageAccessGranted(context)
                         }
                         Text(
@@ -380,6 +393,30 @@ fun SettingsScreen(
                                 .testTag("settings_usage_access_button")
                         ) {
                             Text(if (usageGranted) "Usage Access Granted (Manage)" else "Open Usage Access Settings")
+                        }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = onOpenTimeArchaeologist,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_open_time_archaeologist")
+                            ) {
+                                Text("Time Archaeologist")
+                            }
+                            OutlinedButton(
+                                onClick = onOpenPrivacySentinel,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_open_privacy_sentinel")
+                            ) {
+                                Text("Privacy Sentinel")
+                            }
                         }
                     }
                 }

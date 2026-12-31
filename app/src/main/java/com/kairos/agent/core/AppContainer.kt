@@ -39,6 +39,10 @@ class AppContainer(context: Context) {
     val teachRecorder: com.kairos.agent.teach.TeachRecorder = com.kairos.agent.teach.TeachRecorder(appContext)
     val secureTokenStore: SecureTokenStore = SecureTokenStore(appContext)
     val cloudTtsCallClient: CloudTtsCallClient = CloudTtsCallClient()
+    val timeArchaeologist: com.kairos.agent.intelligence.TimeArchaeologist =
+        com.kairos.agent.intelligence.TimeArchaeologist(appContext)
+    val privacySentinel: com.kairos.agent.intelligence.PrivacySentinel =
+        com.kairos.agent.intelligence.PrivacySentinel(appContext)
     val voiceCoordinator: VoiceCoordinator = VoiceCoordinator(
         appContext,
         preferencesRepository,

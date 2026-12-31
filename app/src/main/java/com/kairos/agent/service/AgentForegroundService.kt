@@ -42,6 +42,7 @@ class AgentForegroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        _isServiceRunning.value = true
         createNotificationChannel()
         DebugLog.info("Service", "AgentForegroundService created")
     }
@@ -56,6 +57,7 @@ class AgentForegroundService : Service() {
 
         when (intent?.action) {
             ACTION_STOP -> {
+                _isServiceRunning.value = false
                 coordinator.triggerStop()
                 coordinator.stopListeningService()
                 liveStream.stop(manual = true)
@@ -153,6 +155,7 @@ class AgentForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        _isServiceRunning.value = false
         mirrorJob?.cancel()
         statusWatchJob?.cancel()
         val app = application as? KairosApplication
@@ -230,6 +233,13 @@ class AgentForegroundService : Service() {
         const val ACTION_STOP_PROJECTION = "com.kairos.agent.ACTION_STOP_PROJECTION"
         const val EXTRA_RESULT_CODE = "result_code"
         const val EXTRA_PROJECTION_DATA = "projection_data"
+
+        private val _isServiceRunning = kotlinx.coroutines.flow.MutableStateFlow(false)
+        val isServiceRunning: kotlinx.coroutines.flow.StateFlow<Boolean> = _isServiceRunning
+
+        fun setRunningForTest(running: Boolean) {
+            _isServiceRunning.value = running
+        }
 
         fun start(context: Context) {
             val intent = Intent(context, AgentForegroundService::class.java).setAction(ACTION_START)
