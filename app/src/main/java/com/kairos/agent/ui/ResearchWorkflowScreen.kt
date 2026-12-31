@@ -24,8 +24,12 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.RocketLaunch
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Style
 import androidx.compose.material.icons.outlined.TravelExplore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -64,6 +68,7 @@ import com.kairos.agent.proactive.AutonomyRuleEngine
 import com.kairos.agent.proactive.NaturalLanguageAutonomyBuilder
 import com.kairos.agent.research.ResearchBriefEngine
 import com.kairos.agent.research.ResearchOutcome
+import com.kairos.agent.tasks.FlashcardRepository
 import com.kairos.agent.ui.components.AetherSurfaceCard
 import com.kairos.agent.ui.components.ToolTag
 import com.kairos.agent.ui.theme.AetherAccent
@@ -105,6 +110,10 @@ fun ResearchWorkflowScreen(
     // Research state
     var topicInput by remember { mutableStateOf("") }
     var researching by remember { mutableStateOf(false) }
+    var expandedBriefId by remember { mutableStateOf<String?>(null) }
+    val plannedQuestions = remember(topicInput) {
+        if (topicInput.trim().length >= 3) ResearchBriefEngine.buildResearchPlan(topicInput) else emptyList()
+    }
 
     // Workflow composer dialog state
     var showNewWorkflowDialog by remember { mutableStateOf(false) }
@@ -233,44 +242,186 @@ fun ResearchWorkflowScreen(
                                 Text("Run Research")
                             }
                         }
+                        if (plannedQuestions.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                "Planned Sub-Questions",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = AetherAccent
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            plannedQuestions.take(3).forEachIndexed { idx, q ->
+                                Text(
+                                    "${idx + 1}. $q",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AetherTextMuted
+                                )
+                            }
+                        }
                     }
                 }
                 items(briefs, key = { it.id }) { brief ->
-                    AetherSurfaceCard(contentPadding = 14.dp) {
+                    val isExpanded = expandedBriefId == brief.id
+                    AetherSurfaceCard(highlighted = isExpanded, contentPadding = 14.dp) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            ToolTag(text = "${brief.engineUsed.uppercase()} · ${brief.sources.size} SRC", accent = AetherSuccess)
-                            IconButton(onClick = { ResearchBriefEngine.deleteBrief(context, brief.id) }) {
-                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete brief", tint = AetherError, modifier = Modifier.size(18.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                ToolTag(text = "${brief.engineUsed.uppercase()} · ${brief.sources.size} SRC", accent = AetherSuccess)
+                                if (brief.knowledgeGaps.isNotEmpty()) {
+                                    ToolTag(text = "${brief.knowledgeGaps.size} GAP${if (brief.knowledgeGaps.size == 1) "" else "S"}", accent = AetherWarning)
+                                }
+                            }
+                            Row {
+                                IconButton(
+                                    onClick = { expandedBriefId = if (isExpanded) null else brief.id },
+                                    modifier = Modifier.testTag("rw_brief_toggle_${brief.id}")
+                                ) {
+                                    Icon(
+                                        if (isExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                                        contentDescription = if (isExpanded) "Collapse report" else "Expand report",
+                                        tint = AetherTextSecondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                IconButton(onClick = { ResearchBriefEngine.deleteBrief(context, brief.id) }) {
+                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete brief", tint = AetherError, modifier = Modifier.size(18.dp))
+                                }
                             }
                         }
                         Text(brief.topic, style = MaterialTheme.typography.titleSmall, color = AetherTextPrimary)
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(brief.summary, style = MaterialTheme.typography.bodySmall, color = AetherTextSecondary)
-                        brief.sources.take(3).forEachIndexed { idx, src ->
+                        brief.sources.take(if (isExpanded) 5 else 3).forEachIndexed { idx, src ->
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 "[${idx + 1}] ${src.title}${if (src.url.isNotBlank()) " — ${src.url}" else ""}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = AetherTextMuted,
-                                maxLines = 1,
+                                maxLines = if (isExpanded) 2 else 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+
+                        if (isExpanded) {
+                            if (brief.sourceComparison.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text("Source Comparison", style = MaterialTheme.typography.labelLarge, color = AetherAccent)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                brief.sourceComparison.forEach { row ->
+                                    Text(
+                                        "[${row.index}] ${row.domain} · shared: ${row.sharedTerms.ifEmpty { listOf("none") }.joinToString(", ")} · unique: ${row.uniqueTerms.ifEmpty { listOf("none") }.joinToString(", ")}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = AetherTextSecondary
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                }
+                            }
+                            if (brief.knowledgeGaps.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text("Knowledge Gaps", style = MaterialTheme.typography.labelLarge, color = AetherWarning)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                brief.knowledgeGaps.forEach { gap ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            "• $gap",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = AetherTextSecondary,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (!gap.startsWith("Cross-check")) {
+                                            TextButton(
+                                                onClick = { topicInput = gap.take(90) },
+                                                modifier = Modifier.heightIn(min = 48.dp)
+                                            ) {
+                                                Text("Queue")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            if (brief.practiceQuestions.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text("Practice Prompts", style = MaterialTheme.typography.labelLarge, color = AetherSuccess)
+                                Spacer(modifier = Modifier.height(4.dp))
+                                brief.practiceQuestions.forEach { pq ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            "• $pq",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = AetherTextPrimary,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        TextButton(
+                                            onClick = {
+                                                val created = FlashcardRepository.getInstance(context).addCard(
+                                                    front = pq,
+                                                    back = brief.keyFindings.firstOrNull() ?: brief.summary,
+                                                    deck = brief.topic.take(30)
+                                                )
+                                                statusBanner = if (created != null) {
+                                                    "Added flashcard to deck \"${created.deck}\"."
+                                                } else {
+                                                    "Could not save flashcard."
+                                                }
+                                            },
+                                            modifier = Modifier.heightIn(min = 48.dp)
+                                        ) {
+                                            Icon(Icons.Outlined.Style, contentDescription = null, modifier = Modifier.size(14.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Card")
+                                        }
+                                    }
+                                }
+                            }
+                            if (brief.assumptionsNote.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text("Fact vs. Synthesis", style = MaterialTheme.typography.labelMedium, color = AetherTextMuted)
+                                Text(brief.assumptionsNote, style = MaterialTheme.typography.labelSmall, color = AetherTextMuted)
+                            }
+                        }
+
                         Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedButton(
-                            onClick = {
-                                val slug = ResearchBriefEngine.saveBriefToWiki(context, brief)
-                                statusBanner = "Saved to Wiki ($slug) — searchable in Memory Palace."
-                            },
-                            modifier = Modifier.heightIn(min = 48.dp)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Outlined.Book, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Save to Wiki")
+                            OutlinedButton(
+                                onClick = {
+                                    val slug = ResearchBriefEngine.saveBriefToWiki(context, brief)
+                                    statusBanner = "Saved to Wiki ($slug) — linked in Memory Palace Graph."
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("rw_save_wiki_btn")
+                            ) {
+                                Icon(Icons.Outlined.Book, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Save to Wiki")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    val ok = ResearchBriefEngine.shareBriefReport(context, brief)
+                                    if (!ok) statusBanner = "Could not open ShareSheet on this device."
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("rw_share_report_btn")
+                            ) {
+                                Icon(Icons.Outlined.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Share Report")
+                            }
                         }
                     }
                 }

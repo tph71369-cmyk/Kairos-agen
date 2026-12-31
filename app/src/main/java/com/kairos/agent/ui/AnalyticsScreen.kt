@@ -18,12 +18,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.TravelExplore
 import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,6 +43,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.kairos.agent.intelligence.KnowledgeAnalyticsEngine
+import com.kairos.agent.intelligence.KnowledgeAnalyticsSnapshot
+import com.kairos.agent.memory.MemoryRepository
 import com.kairos.agent.skills.DistractionMonitor
 import com.kairos.agent.tasks.TaskRepository
 import com.kairos.agent.tasks.TaskSummaryStats
@@ -75,6 +81,11 @@ fun AnalyticsScreen(
     onOpenTimeArchaeologist: () -> Unit = {},
     onOpenPrivacySentinel: () -> Unit = {},
     onOpenServiceDiagnostics: () -> Unit = {},
+    onOpenKnowledgeGraph: () -> Unit = {},
+    onOpenResearch: () -> Unit = {},
+    onOpenMissionControl: () -> Unit = {},
+    onOpenStudyCompanion: () -> Unit = {},
+    memoryRepository: MemoryRepository? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -82,6 +93,7 @@ fun AnalyticsScreen(
     var weekly by remember { mutableStateOf(TaskSummaryStats("This week", 0, 0, 0, 0, 0, 0, 0)) }
     var goalMinutes by remember { mutableStateOf(180) }
     var bars by remember { mutableStateOf(listOf(0.2f, 0.3f, 0.25f, 0.45f, 0.6f, 0.7f, 0.85f)) }
+    var knowledgeStats by remember { mutableStateOf(KnowledgeAnalyticsSnapshot()) }
     var feedbackBanner by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
@@ -110,6 +122,7 @@ fun AnalyticsScreen(
         weekly = loaded.second
         goalMinutes = loaded.third.first.coerceAtLeast(15)
         bars = loaded.third.second
+        knowledgeStats = KnowledgeAnalyticsEngine.collect(context, memoryRepository)
     }
 
     val goalRatio = (daily.focusMinutes.toFloat() / goalMinutes.toFloat()).coerceIn(0f, 1f)
@@ -204,6 +217,115 @@ fun AnalyticsScreen(
                 StudyDistractionStatsCard(onFeedback = { feedbackBanner = it })
             }
 
+            item(key = "analytics_knowledge_pulse") {
+                AetherSurfaceCard(cornerRadius = 18.dp, onClick = onOpenKnowledgeGraph) {
+                    Text(
+                        text = "Knowledge & Research Pulse",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = AetherTextPrimary
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("${knowledgeStats.wikiPageCount}", style = MaterialTheme.typography.titleMedium, color = AetherAccentBright)
+                            Text("Wiki", style = MaterialTheme.typography.labelSmall, color = AetherTextMuted)
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("${knowledgeStats.researchBriefCount}", style = MaterialTheme.typography.titleMedium, color = AetherSuccess)
+                            Text("Research", style = MaterialTheme.typography.labelSmall, color = AetherTextMuted)
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("${knowledgeStats.visualNoteCount}", style = MaterialTheme.typography.titleMedium, color = AetherWarning)
+                            Text("Visual", style = MaterialTheme.typography.labelSmall, color = AetherTextMuted)
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("${knowledgeStats.graphEdgeCount}", style = MaterialTheme.typography.titleMedium, color = AetherAccent)
+                            Text("Links", style = MaterialTheme.typography.labelSmall, color = AetherTextMuted)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "${knowledgeStats.decisionOpenCount} open decision(s) · ${knowledgeStats.learnedPatternCount} learned pattern(s) · ${knowledgeStats.isolatedNoteCount} unlinked",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AetherTextSecondary
+                    )
+                }
+            }
+
+            item(key = "analytics_missions_commitments") {
+                AetherSurfaceCard(cornerRadius = 18.dp, onClick = onOpenMissionControl) {
+                    Text(
+                        text = "Missions & Commitments",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = AetherTextPrimary
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = if (knowledgeStats.totalMissions == 0 && knowledgeStats.pendingTasks == 0 && knowledgeStats.completedTasks == 0) {
+                            "No missions or tasks recorded yet."
+                        } else {
+                            "${knowledgeStats.completedMissions}/${knowledgeStats.totalMissions} missions done · ${knowledgeStats.activeMissions} active · ${knowledgeStats.pausedMissions} paused · ${knowledgeStats.overdueTasks} overdue task(s)"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AetherTextSecondary
+                    )
+                }
+            }
+
+            if (knowledgeStats.deckRows.isNotEmpty()) {
+                item(key = "analytics_deck_mastery") {
+                    AetherSurfaceCard(cornerRadius = 18.dp, onClick = onOpenStudyCompanion) {
+                        Text(
+                            text = "Deck & Chapter Mastery",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = AetherTextPrimary
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        knowledgeStats.deckRows.take(4).forEach { row ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(row.deck, style = MaterialTheme.typography.labelMedium, color = AetherTextPrimary)
+                                Text(
+                                    "${row.masteredCards}/${row.totalCards} mastered · ${row.weakCards} weak",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (row.weakCards > 0) AetherWarning else AetherSuccess
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(4.dp))
+                            LinearProgressIndicator(
+                                progress = { row.masteryRatio },
+                                modifier = Modifier.fillMaxWidth().height(6.dp),
+                                color = if (row.weakCards > 0) AetherWarning else AetherSuccess,
+                                trackColor = AetherTextMuted.copy(alpha = 0.25f)
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                        }
+                    }
+                }
+            }
+
+            if (knowledgeStats.insights.isNotEmpty()) {
+                item(key = "analytics_grounded_insights") {
+                    AetherSurfaceCard(cornerRadius = 18.dp) {
+                        Text(
+                            text = "Observed Patterns",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = AetherTextPrimary
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        knowledgeStats.insights.take(4).forEach { insight ->
+                            Text("• $insight", style = MaterialTheme.typography.bodySmall, color = AetherTextSecondary)
+                            Spacer(modifier = Modifier.height(4.dp))
+                        }
+                    }
+                }
+            }
+
             item(key = "analytics_system_links_header") {
                 Text(
                     text = "System & Intelligence",
@@ -215,6 +337,24 @@ fun AnalyticsScreen(
 
             item(key = "analytics_links") {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    AetherStatusStrip(
+                        title = "Knowledge Graph",
+                        subtitle = "Visual concept map linking notes, research & mistakes",
+                        icon = Icons.Outlined.Hub,
+                        iconTint = AetherAccentBright,
+                        onClick = onOpenKnowledgeGraph,
+                        trailing = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = AetherTextMuted) },
+                        modifier = Modifier.testTag("analytics_open_knowledge_graph")
+                    )
+                    AetherStatusStrip(
+                        title = "Research & Workflows",
+                        subtitle = "Cited briefs, source comparisons & gap prompts",
+                        icon = Icons.Outlined.TravelExplore,
+                        iconTint = AetherSuccess,
+                        onClick = onOpenResearch,
+                        trailing = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = AetherTextMuted) },
+                        modifier = Modifier.testTag("analytics_open_research")
+                    )
                     AetherStatusStrip(
                         title = "Time Archaeologist",
                         subtitle = "App timeline, hourly activity & focus estimates",

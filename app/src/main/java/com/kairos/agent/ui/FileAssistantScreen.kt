@@ -31,9 +31,11 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AddTask
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Book
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.Button
@@ -67,12 +69,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kairos.agent.core.KairosSettings
 import com.kairos.agent.files.DocumentSummary
 import com.kairos.agent.files.FileAssistantEngine
 import com.kairos.agent.files.FileCategory
 import com.kairos.agent.files.InspectedFile
 import com.kairos.agent.files.RecentFileEntry
+import com.kairos.agent.files.VisualAnalysisRecord
 import com.kairos.agent.files.VisualQaEngine
 import com.kairos.agent.files.VisualQaResult
 import com.kairos.agent.ui.components.AetherSurfaceCard
@@ -97,6 +101,7 @@ fun FileAssistantScreen(
     settings: KairosSettings,
     assistantName: String,
     onBack: () -> Unit,
+    onOpenAgentView: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -112,12 +117,15 @@ fun FileAssistantScreen(
     var fileQuery by remember { mutableStateOf("") }
 
     // Visual Q&A state
+    val visualHistory by VisualQaEngine.history.collectAsStateWithLifecycle()
     var selectedImageBytes by remember { mutableStateOf<ByteArray?>(null) }
     var selectedImageBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var selectedImageInfo by remember { mutableStateOf("") }
     var visionQuestion by remember { mutableStateOf("") }
     var visionBusy by remember { mutableStateOf(false) }
     var visionResult by remember { mutableStateOf<VisualQaResult?>(null) }
+    var lastSavedRecord by remember { mutableStateOf<VisualAnalysisRecord?>(null) }
+    var mistakeSubject by remember { mutableStateOf("Mathematics") }
 
     fun openDocumentUri(uri: Uri) {
         scope.launch {
@@ -164,7 +172,10 @@ fun FileAssistantScreen(
     }
 
     LaunchedEffect(Unit) {
-        recentFiles = withContext(Dispatchers.IO) { FileAssistantEngine.loadRecentFiles(context) }
+        withContext(Dispatchers.IO) {
+            recentFiles = FileAssistantEngine.loadRecentFiles(context)
+            VisualQaEngine.loadHistory(context)
+        }
     }
 
     Column(
@@ -414,7 +425,7 @@ fun FileAssistantScreen(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            listOf("Summarize this", "Explain step by step", "Extract formulas", "Check my work").forEach { prompt ->
+                            listOf("Summarize this", "Explain step by step", "Extract formulas", "Check my work", "Identify UI error").forEach { prompt ->
                                 FilterChip(
                                     selected = visionQuestion == prompt,
                                     onClick = { visionQuestion = prompt },
@@ -430,12 +441,24 @@ fun FileAssistantScreen(
                                 val bytes = selectedImageBytes ?: return@Button
                                 visionBusy = true
                                 visionResult = null
+                                lastSavedRecord = null
                                 scope.launch {
-                                    visionResult = VisualQaEngine.analyzeImage(
+                                    val outcome = VisualQaEngine.analyzeImage(
                                         jpegBytes = bytes,
                                         question = visionQuestion,
                                         settings = settings
                                     )
+                                    visionResult = outcome
+                                    if (outcome is VisualQaResult.Answer) {
+                                        val rec = VisualQaEngine.recordAnalysis(
+                                            context = context,
+                                            question = visionQuestion,
+                                            answer = outcome,
+                                            imageMeta = selectedImageInfo
+                                        )
+                                        lastSavedRecord = rec
+                                        mistakeSubject = rec.subject
+                                    }
                                     visionBusy = false
                                 }
                             },
@@ -462,6 +485,62 @@ fun FileAssistantScreen(
                                     ToolTag(text = "${res.providerName.uppercase()} · ${res.modelUsed}", accent = AetherSuccess)
                                     Spacer(modifier = Modifier.height(8.dp))
                                     Text(res.text, style = MaterialTheme.typography.bodyMedium, color = AetherTextPrimary)
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Text("Save destination subject", style = MaterialTheme.typography.labelMedium, color = AetherTextSecondary)
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        VisualQaEngine.SUBJECT_OPTIONS.forEach { subj ->
+                                            FilterChip(
+                                                selected = mistakeSubject == subj,
+                                                onClick = { mistakeSubject = subj },
+                                                label = { Text(subj) },
+                                                modifier = Modifier.heightIn(min = 48.dp)
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                val card = VisualQaEngine.saveQuestionToMistakes(
+                                                    context = context,
+                                                    topic = mistakeSubject,
+                                                    question = visionQuestion.ifBlank { "Visual study question" },
+                                                    explanation = res.text,
+                                                    recordId = lastSavedRecord?.id
+                                                )
+                                                statusBanner = if (card != null) {
+                                                    "Saved to $mistakeSubject mistakes & created a review flashcard."
+                                                } else {
+                                                    "Could not save mistake."
+                                                }
+                                            },
+                                            modifier = Modifier.heightIn(min = 48.dp).testTag("vision_save_mistake_btn")
+                                        ) {
+                                            Icon(Icons.Outlined.School, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Save to Mistakes")
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                val rec = lastSavedRecord ?: VisualAnalysisRecord(
+                                                    question = visionQuestion.ifBlank { "Visual query" },
+                                                    answer = res.text,
+                                                    providerName = res.providerName,
+                                                    modelUsed = res.modelUsed,
+                                                    imageMeta = selectedImageInfo,
+                                                    subject = mistakeSubject
+                                                )
+                                                val slug = VisualQaEngine.saveAnalysisToWiki(context, rec)
+                                                statusBanner = "Saved visual note to Wiki ($slug) — linked in Memory Palace Graph."
+                                            },
+                                            modifier = Modifier.heightIn(min = 48.dp).testTag("vision_save_wiki_btn")
+                                        ) {
+                                            Icon(Icons.Outlined.Book, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Save to Wiki")
+                                        }
+                                    }
                                 }
                                 is VisualQaResult.NeedsConfiguration -> {
                                     ToolTag(text = "SETUP NEEDED", accent = AetherWarning)
@@ -472,6 +551,88 @@ fun FileAssistantScreen(
                                     ToolTag(text = "ERROR", accent = AetherError)
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(res.message, style = MaterialTheme.typography.bodySmall, color = AetherTextSecondary)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    AetherSurfaceCard(contentPadding = 12.dp) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Explicit Screen Observation", style = MaterialTheme.typography.titleSmall, color = AetherTextPrimary)
+                                Text(
+                                    "Kairos never secretly captures screens. Open Agent View only when you want live observation.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AetherTextMuted
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            OutlinedButton(
+                                onClick = onOpenAgentView,
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("vision_open_agent_view_btn")
+                            ) {
+                                Text("Agent View")
+                            }
+                        }
+                    }
+                }
+
+                if (visualHistory.isNotEmpty()) {
+                    item {
+                        Text(
+                            "Recent Visual Analyses (${visualHistory.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = AetherTextSecondary,
+                            modifier = Modifier.padding(top = 4.dp)
+                        )
+                    }
+                    items(visualHistory, key = { it.id }) { rec ->
+                        AetherSurfaceCard(contentPadding = 12.dp) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.weight(1f)) {
+                                    ToolTag(text = rec.subject.uppercase(), accent = AetherAccent)
+                                    if (rec.savedToMistakes) {
+                                        ToolTag(text = "IN MISTAKES", accent = AetherSuccess)
+                                    }
+                                }
+                                IconButton(onClick = { VisualQaEngine.deleteHistoryItem(context, rec.id) }) {
+                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete visual note", tint = AetherError, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                            Text(rec.question, style = MaterialTheme.typography.titleSmall, color = AetherTextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(rec.answer, style = MaterialTheme.typography.bodySmall, color = AetherTextSecondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(
+                                    onClick = {
+                                        val slug = VisualQaEngine.saveAnalysisToWiki(context, rec)
+                                        statusBanner = "Saved visual note to Wiki ($slug)."
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                ) {
+                                    Text("Save to Wiki")
+                                }
+                                if (!rec.savedToMistakes) {
+                                    TextButton(
+                                        onClick = {
+                                            VisualQaEngine.saveQuestionToMistakes(context, rec.subject, rec.question, rec.answer, rec.id)
+                                            statusBanner = "Added to ${rec.subject} mistakes & flashcards."
+                                        },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text("Save Mistake")
+                                    }
                                 }
                             }
                         }

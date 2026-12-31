@@ -96,6 +96,7 @@ object KairosRoutes {
     const val TIME_ARCHAEOLOGIST = "time_archaeologist"
     const val PRIVACY_SENTINEL = "privacy_sentinel"
     const val SERVICE_DIAGNOSTICS = "service_diagnostics"
+    const val KNOWLEDGE_GRAPH = "knowledge_graph"
 }
 
 private data class NavDestination(
@@ -527,11 +528,22 @@ fun KairosApp(
                                     onOpenMemoryManager = { navController.navigate(KairosRoutes.MEMORY) }
                                 )
                             }
+                            composable(KairosRoutes.KNOWLEDGE_GRAPH) {
+                                val app = context.applicationContext as com.kairos.agent.KairosApplication
+                                MemoryPalaceScreen(
+                                    memoryRepository = app.container.memoryRepository,
+                                    assistantName = settings.effectiveAssistantName(),
+                                    onBack = { navController.popBackStack() },
+                                    onOpenMemoryManager = { navController.navigate(KairosRoutes.MEMORY) },
+                                    initialTab = 1
+                                )
+                            }
                             composable(KairosRoutes.FILE_ASSISTANT) {
                                 FileAssistantScreen(
                                     settings = settings,
                                     assistantName = settings.effectiveAssistantName(),
-                                    onBack = { navController.popBackStack() }
+                                    onBack = { navController.popBackStack() },
+                                    onOpenAgentView = { navController.navigate(KairosRoutes.AGENT_VIEW) }
                                 )
                             }
                             composable(KairosRoutes.RESEARCH_WORKFLOWS) {
@@ -576,6 +588,7 @@ fun KairosApp(
                                 )
                             }
                             composable(KairosRoutes.ANALYTICS) {
+                                val app = context.applicationContext as com.kairos.agent.KairosApplication
                                 AnalyticsScreen(
                                     onOpenAppBlocking = { navController.navigate(KairosRoutes.APP_BLOCKING) },
                                     onOpenReadiness = { navController.navigate(KairosRoutes.READINESS) },
@@ -585,7 +598,12 @@ fun KairosApp(
                                     onOpenLogs = { viewModel.setDebugSheetVisible(true) },
                                     onOpenTimeArchaeologist = { navController.navigate(KairosRoutes.TIME_ARCHAEOLOGIST) },
                                     onOpenPrivacySentinel = { navController.navigate(KairosRoutes.PRIVACY_SENTINEL) },
-                                    onOpenServiceDiagnostics = { navController.navigate(KairosRoutes.SERVICE_DIAGNOSTICS) }
+                                    onOpenServiceDiagnostics = { navController.navigate(KairosRoutes.SERVICE_DIAGNOSTICS) },
+                                    onOpenKnowledgeGraph = { navController.navigate(KairosRoutes.KNOWLEDGE_GRAPH) },
+                                    onOpenResearch = { navController.navigate(KairosRoutes.RESEARCH_WORKFLOWS) },
+                                    onOpenMissionControl = { navController.navigate(KairosRoutes.MISSION_CONTROL) },
+                                    onOpenStudyCompanion = { navController.navigate(KairosRoutes.STUDY_COMPANION) },
+                                    memoryRepository = app.container.memoryRepository
                                 )
                             }
                             composable(KairosRoutes.AGENT_VIEW) {

@@ -16,13 +16,25 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import android.content.Intent
+import java.net.URI
 import java.net.URLEncoder
+import java.util.Locale
 import java.util.UUID
 
 data class ResearchSource(
     val title: String,
     val url: String,
     val snippet: String
+)
+
+data class SourceComparisonRow(
+    val index: Int,
+    val title: String,
+    val domain: String,
+    val sharedTerms: List<String>,
+    val uniqueTerms: List<String>,
+    val snippetChars: Int
 )
 
 data class ResearchBrief(
@@ -32,7 +44,12 @@ data class ResearchBrief(
     val keyFindings: List<String>,
     val sources: List<ResearchSource>,
     val engineUsed: String,
-    val createdAtMs: Long = System.currentTimeMillis()
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val subQuestions: List<String> = emptyList(),
+    val knowledgeGaps: List<String> = emptyList(),
+    val practiceQuestions: List<String> = emptyList(),
+    val assumptionsNote: String = "",
+    val sourceComparison: List<SourceComparisonRow> = emptyList()
 )
 
 sealed interface ResearchOutcome {
@@ -123,31 +140,219 @@ object ResearchBriefEngine {
         out
     }.getOrDefault(emptyList())
 
+    private val STOP_WORDS = setOf(
+        "the", "and", "for", "with", "that", "this", "from", "are", "was", "were",
+        "have", "has", "had", "not", "but", "what", "when", "where", "which", "who",
+        "how", "why", "can", "will", "into", "about", "more", "than", "then", "also",
+        "used", "using", "between", "their", "there", "these", "those", "such", "some"
+    )
+
+    fun buildResearchPlan(topic: String): List<String> {
+        val clean = topic.trim().ifBlank { "topic" }.take(90)
+        return listOf(
+            "What is the core definition and scope of $clean?",
+            "What key principles, mechanisms, or formulas govern $clean?",
+            "How does $clean compare with related concepts or alternatives?",
+            "What common limitations, exceptions, or mistakes apply to $clean?"
+        )
+    }
+
+    fun extractDomain(url: String): String {
+        val clean = url.trim()
+        if (clean.isBlank()) return "local"
+        return runCatching {
+            URI(clean).host?.removePrefix("www.").orEmpty().ifBlank { clean.take(32) }
+        }.getOrDefault(clean.removePrefix("https://").removePrefix("http://").substringBefore("/").take(32))
+    }
+
+    private fun extractTerms(text: String): Set<String> = text
+        .lowercase(Locale.US)
+        .split(Regex("[^a-z0-9]+"))
+        .filter { it.length >= 4 && it !in STOP_WORDS }
+        .toSet()
+
+    fun compareSources(sources: List<ResearchSource>): List<SourceComparisonRow> {
+        if (sources.isEmpty()) return emptyList()
+        val termSets = sources.map { extractTerms("${it.title} ${it.snippet}") }
+        val freq = mutableMapOf<String, Int>()
+        termSets.forEach { set -> set.forEach { term -> freq[term] = (freq[term] ?: 0) + 1 } }
+        return sources.mapIndexed { idx, src ->
+            val terms = termSets[idx]
+            val shared = terms.filter { (freq[it] ?: 0) >= 2 }.sorted().take(5)
+            val unique = terms.filter { (freq[it] ?: 0) == 1 }.sorted().take(5)
+            SourceComparisonRow(
+                index = idx + 1,
+                title = src.title.take(64),
+                domain = extractDomain(src.url),
+                sharedTerms = shared,
+                uniqueTerms = unique,
+                snippetChars = src.snippet.length
+            )
+        }
+    }
+
+    fun detectKnowledgeGaps(
+        subQuestions: List<String>,
+        sources: List<ResearchSource>
+    ): List<String> {
+        if (sources.isEmpty()) return subQuestions
+        val corpus = sources.joinToString(" ") { "${it.title} ${it.snippet}" }.lowercase(Locale.US)
+        val checks = listOf(
+            "definition" to listOf("is a", "is the", "defined", "refers to", "means", "overview"),
+            "mechanisms" to listOf("formula", "equation", "law", "process", "works", "mechanism", "because", "causes", "="),
+            "comparison" to listOf("compare", "versus", "vs", "difference", "unlike", "similar", "alternative", "than"),
+            "limitations" to listOf("limit", "exception", "mistake", "error", "fail", "drawback", "risk", "however", "caveat")
+        )
+        return buildList {
+            subQuestions.forEachIndexed { idx, q ->
+                val keywords = checks.getOrNull(idx)?.second ?: return@forEachIndexed
+                if (keywords.none { corpus.contains(it) }) {
+                    add(q)
+                }
+            }
+            val domains = sources.map { extractDomain(it.url) }.distinct()
+            if (sources.size < 2 || domains.size < 2) {
+                add("Cross-check with at least one additional independent source.")
+            }
+        }
+    }
+
+    fun generatePracticeQuestions(
+        topic: String,
+        sources: List<ResearchSource>,
+        gaps: List<String>
+    ): List<String> {
+        val clean = topic.trim().ifBlank { "this topic" }.take(80)
+        val out = mutableListOf<String>()
+        if (sources.isNotEmpty()) {
+            val leadTerms = sources
+                .flatMap { extractTerms("${it.title} ${it.snippet}") }
+                .distinct()
+                .filterNot { it in extractTerms(clean) }
+                .take(3)
+            out += "Summarize $clean in two concise sentences using your own words."
+            if (leadTerms.isNotEmpty()) {
+                out += "How do ${leadTerms.joinToString(", ")} relate to $clean?"
+            }
+        }
+        gaps.firstOrNull()?.let { firstGap ->
+            if (!firstGap.startsWith("Cross-check")) {
+                out += firstGap
+            }
+        }
+        if (out.isEmpty()) {
+            out += "What core fact about $clean still needs verification from a cited source?"
+        }
+        return out.distinct().take(4)
+    }
+
     fun synthesizeBrief(
         topic: String,
         sources: List<ResearchSource>,
         engineUsed: String,
         nowMs: Long = System.currentTimeMillis()
     ): ResearchBrief {
+        val cleanTopic = topic.trim().take(140)
+        val plan = buildResearchPlan(cleanTopic)
+        val comparison = compareSources(sources)
+        val gaps = detectKnowledgeGaps(plan, sources)
+        val practice = generatePracticeQuestions(cleanTopic, sources, gaps)
         val findings = sources.mapIndexed { idx, src ->
             val excerpt = src.snippet.ifBlank { src.title }.take(200)
             "[${idx + 1}] $excerpt"
         }
         val summary = if (sources.isEmpty()) {
-            "No cited snippets were returned for \"$topic\"."
+            "No cited snippets were returned for \"$cleanTopic\"."
         } else {
             val lead = sources.first().snippet.ifBlank { sources.first().title }.take(240)
             "$lead (${sources.size} source${if (sources.size == 1) "" else "s"} via $engineUsed)"
         }
+        val assumptions = if (sources.isEmpty()) {
+            "No retrieved facts available; all listed sub-questions remain unverified."
+        } else {
+            "Cited snippets under Findings come directly from $engineUsed search results. " +
+                "Sub-questions, gap flags, and practice prompts are heuristically generated locally—verify critical details against full primary sources."
+        }
         return ResearchBrief(
-            topic = topic.trim().take(140),
+            topic = cleanTopic,
             summary = summary,
             keyFindings = findings,
             sources = sources,
             engineUsed = engineUsed,
-            createdAtMs = nowMs
+            createdAtMs = nowMs,
+            subQuestions = plan,
+            knowledgeGaps = gaps,
+            practiceQuestions = practice,
+            assumptionsNote = assumptions,
+            sourceComparison = comparison
         )
     }
+
+    fun formatMarkdownReport(brief: ResearchBrief): String = buildString {
+        appendLine("# ${brief.topic}")
+        appendLine()
+        appendLine("Engine: ${brief.engineUsed} · Sources: ${brief.sources.size}")
+        appendLine()
+        appendLine("## Executive Summary")
+        appendLine(brief.summary)
+        if (brief.subQuestions.isNotEmpty()) {
+            appendLine()
+            appendLine("## Research Plan")
+            brief.subQuestions.forEachIndexed { idx, q -> appendLine("${idx + 1}. $q") }
+        }
+        if (brief.keyFindings.isNotEmpty()) {
+            appendLine()
+            appendLine("## Cited Findings (Retrieved Facts)")
+            brief.keyFindings.forEach { appendLine("- $it") }
+        }
+        if (brief.sourceComparison.isNotEmpty()) {
+            appendLine()
+            appendLine("## Source Comparison")
+            brief.sourceComparison.forEach { row ->
+                val shared = if (row.sharedTerms.isEmpty()) "none" else row.sharedTerms.joinToString(", ")
+                val unique = if (row.uniqueTerms.isEmpty()) "none" else row.uniqueTerms.joinToString(", ")
+                appendLine("- [${row.index}] ${row.domain}: shared=[$shared] · unique=[$unique] (${row.snippetChars} chars)")
+            }
+        }
+        if (brief.knowledgeGaps.isNotEmpty()) {
+            appendLine()
+            appendLine("## Knowledge Gaps")
+            brief.knowledgeGaps.forEach { appendLine("- $it") }
+        }
+        if (brief.practiceQuestions.isNotEmpty()) {
+            appendLine()
+            appendLine("## Practice Questions (Study Prompts)")
+            brief.practiceQuestions.forEachIndexed { idx, q -> appendLine("${idx + 1}. $q") }
+        }
+        if (brief.assumptionsNote.isNotBlank()) {
+            appendLine()
+            appendLine("## Fact vs. Synthesis Note")
+            appendLine(brief.assumptionsNote)
+        }
+        if (brief.sources.isNotEmpty()) {
+            appendLine()
+            appendLine("## Sources")
+            brief.sources.forEachIndexed { idx, s ->
+                val link = if (s.url.isNotBlank()) "[${s.title}](${s.url})" else s.title
+                appendLine("${idx + 1}. $link")
+            }
+        }
+    }.trim()
+
+    fun shareBriefReport(context: Context, brief: ResearchBrief): Boolean = runCatching {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Kairos Research Brief: ${brief.topic}")
+            putExtra(Intent.EXTRA_TEXT, formatMarkdownReport(brief))
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(
+            Intent.createChooser(intent, "Share research report").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+        true
+    }.getOrDefault(false)
 
     suspend fun runResearch(
         context: Context,
@@ -221,26 +426,7 @@ object ResearchBriefEngine {
 
     fun saveBriefToWiki(context: Context, brief: ResearchBrief): String {
         val slug = KairosWikiStore.sanitizeSlug("research_${brief.topic}")
-        val md = buildString {
-            appendLine("# ${brief.topic}")
-            appendLine()
-            appendLine("Engine: ${brief.engineUsed}")
-            appendLine()
-            appendLine(brief.summary)
-            if (brief.keyFindings.isNotEmpty()) {
-                appendLine()
-                appendLine("## Findings")
-                brief.keyFindings.forEach { appendLine("- $it") }
-            }
-            if (brief.sources.isNotEmpty()) {
-                appendLine()
-                appendLine("## Sources")
-                brief.sources.forEachIndexed { idx, s ->
-                    val link = if (s.url.isNotBlank()) "[${s.title}](${s.url})" else s.title
-                    appendLine("${idx + 1}. $link")
-                }
-            }
-        }.trim()
+        val md = formatMarkdownReport(brief)
         KairosWikiStore.getInstance(context).saveWikiPage(
             slug = slug,
             title = "Research: ${brief.topic}",
@@ -300,8 +486,35 @@ object ResearchBriefEngine {
                     )
                     put("engineUsed", b.engineUsed)
                     put("createdAtMs", b.createdAtMs)
+                    put("subQuestions", JSONArray(b.subQuestions))
+                    put("knowledgeGaps", JSONArray(b.knowledgeGaps))
+                    put("practiceQuestions", JSONArray(b.practiceQuestions))
+                    put("assumptionsNote", b.assumptionsNote)
+                    put(
+                        "sourceComparison",
+                        JSONArray().apply {
+                            b.sourceComparison.forEach { row ->
+                                put(
+                                    JSONObject()
+                                        .put("index", row.index)
+                                        .put("title", row.title)
+                                        .put("domain", row.domain)
+                                        .put("sharedTerms", JSONArray(row.sharedTerms))
+                                        .put("uniqueTerms", JSONArray(row.uniqueTerms))
+                                        .put("snippetChars", row.snippetChars)
+                                )
+                            }
+                        }
+                    )
                 }
             )
+        }
+    }
+
+    private fun decodeStringList(arr: JSONArray?): List<String> = buildList {
+        if (arr == null) return@buildList
+        for (i in 0 until arr.length()) {
+            arr.optString(i).takeIf { it.isNotBlank() }?.let { add(it) }
         }
     }
 
@@ -310,14 +523,7 @@ object ResearchBriefEngine {
             val o = arr.optJSONObject(i) ?: continue
             val topic = o.optString("topic").trim()
             if (topic.isEmpty()) continue
-            val fArr = o.optJSONArray("keyFindings")
-            val findings = buildList {
-                if (fArr != null) {
-                    for (j in 0 until fArr.length()) {
-                        fArr.optString(j).takeIf { it.isNotBlank() }?.let { add(it) }
-                    }
-                }
-            }
+            val findings = decodeStringList(o.optJSONArray("keyFindings"))
             val sArr = o.optJSONArray("sources")
             val sources = buildList {
                 if (sArr != null) {
@@ -333,6 +539,24 @@ object ResearchBriefEngine {
                     }
                 }
             }
+            val cArr = o.optJSONArray("sourceComparison")
+            val comparison = buildList {
+                if (cArr != null) {
+                    for (j in 0 until cArr.length()) {
+                        val co = cArr.optJSONObject(j) ?: continue
+                        add(
+                            SourceComparisonRow(
+                                index = co.optInt("index", j + 1),
+                                title = co.optString("title"),
+                                domain = co.optString("domain"),
+                                sharedTerms = decodeStringList(co.optJSONArray("sharedTerms")),
+                                uniqueTerms = decodeStringList(co.optJSONArray("uniqueTerms")),
+                                snippetChars = co.optInt("snippetChars", 0)
+                            )
+                        )
+                    }
+                }
+            }
             add(
                 ResearchBrief(
                     id = o.optString("id").ifBlank { UUID.randomUUID().toString() },
@@ -341,7 +565,12 @@ object ResearchBriefEngine {
                     keyFindings = findings,
                     sources = sources,
                     engineUsed = o.optString("engineUsed", "DuckDuckGo"),
-                    createdAtMs = o.optLong("createdAtMs", 0L)
+                    createdAtMs = o.optLong("createdAtMs", 0L),
+                    subQuestions = decodeStringList(o.optJSONArray("subQuestions")),
+                    knowledgeGaps = decodeStringList(o.optJSONArray("knowledgeGaps")),
+                    practiceQuestions = decodeStringList(o.optJSONArray("practiceQuestions")),
+                    assumptionsNote = o.optString("assumptionsNote"),
+                    sourceComparison = comparison
                 )
             )
         }

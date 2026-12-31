@@ -58,6 +58,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kairos.agent.intelligence.DecisionEntry
 import com.kairos.agent.intelligence.DecisionJournalStore
 import com.kairos.agent.intelligence.DecisionStatus
+import com.kairos.agent.intelligence.KnowledgeGraphEngine
+import com.kairos.agent.intelligence.KnowledgeGraphSnapshot
 import com.kairos.agent.intelligence.LearnedPattern
 import com.kairos.agent.intelligence.LearningEngineStore
 import com.kairos.agent.intelligence.MemoryPalaceSearchEngine
@@ -79,7 +81,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val PalaceTabs = listOf("Search", "Learning", "Decisions")
+private val PalaceTabs = listOf("Search", "Graph", "Learning", "Decisions")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -88,6 +90,7 @@ fun MemoryPalaceScreen(
     assistantName: String,
     onBack: () -> Unit,
     onOpenMemoryManager: () -> Unit,
+    initialTab: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -96,11 +99,22 @@ fun MemoryPalaceScreen(
     val patterns by LearningEngineStore.patterns.collectAsStateWithLifecycle()
     val decisions by DecisionJournalStore.entries.collectAsStateWithLifecycle()
 
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, PalaceTabs.lastIndex)) }
     var searchQuery by remember { mutableStateOf("") }
     var activeSources by remember { mutableStateOf(PalaceSource.entries.toSet()) }
     var counts by remember { mutableStateOf(PalaceCounts()) }
     var results by remember { mutableStateOf<List<PalaceSearchResult>>(emptyList()) }
+    var graphSnapshot by remember {
+        mutableStateOf(
+            KnowledgeGraphSnapshot(
+                nodes = emptyList(),
+                edges = emptyList(),
+                clusters = emptyList(),
+                isolatedNodeIds = emptyList(),
+                topBridgeNodeIds = emptyList()
+            )
+        )
+    }
     var statusBanner by remember { mutableStateOf<String?>(null) }
 
     var showCorrectionDialog by remember { mutableStateOf(false) }
@@ -120,12 +134,19 @@ fun MemoryPalaceScreen(
         }
     }
 
+    fun refreshGraph() {
+        scope.launch {
+            graphSnapshot = KnowledgeGraphEngine.buildFromStores(context, memoryRepository)
+        }
+    }
+
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             LearningEngineStore.load(context)
             DecisionJournalStore.load(context)
         }
         refreshSearch()
+        refreshGraph()
     }
 
     LaunchedEffect(searchQuery, activeSources, patterns, decisions) {
@@ -252,7 +273,12 @@ fun MemoryPalaceScreen(
                 results = results
             )
 
-            1 -> PalaceLearningTab(
+            1 -> KnowledgeGraphTab(
+                snapshot = graphSnapshot,
+                onRefresh = { refreshGraph() }
+            )
+
+            2 -> PalaceLearningTab(
                 patterns = patterns.filter { !it.archived },
                 onAddObservation = { showObservationDialog = true },
                 onLogCorrection = { showCorrectionDialog = true },
@@ -267,7 +293,7 @@ fun MemoryPalaceScreen(
                 }
             )
 
-            2 -> PalaceDecisionsTab(
+            3 -> PalaceDecisionsTab(
                 decisions = decisions,
                 onAddDecision = { showNewDecisionDialog = true },
                 onRecordOutcome = { outcomeTarget = it },

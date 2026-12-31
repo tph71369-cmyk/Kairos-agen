@@ -2,6 +2,7 @@ package com.kairos.agent.core
 
 import android.content.Context
 import com.kairos.agent.brain.VoiceMacroStore
+import com.kairos.agent.files.VisualQaEngine
 import com.kairos.agent.intelligence.DecisionJournalStore
 import com.kairos.agent.intelligence.LearningEngineStore
 import com.kairos.agent.planner.WorkspaceResumeEngine
@@ -47,6 +48,7 @@ object BackupBundleCodec {
     private const val KEY_RESEARCH_BRIEFS = "research_briefs"
     private const val KEY_WORKFLOWS = "workflows"
     private const val KEY_WORKSPACE_CHECKPOINTS = "workspace_checkpoints"
+    private const val KEY_VISUAL_QA_HISTORY = "visual_qa_history"
 
     fun enrichBackup(context: Context, root: JSONObject): JSONObject {
         val appCtx = context.applicationContext
@@ -100,6 +102,9 @@ object BackupBundleCodec {
         }
         if (WorkspaceResumeEngine.hasPersistedData(appCtx) || WorkspaceResumeEngine.checkpoints.value.isNotEmpty()) {
             root.put(KEY_WORKSPACE_CHECKPOINTS, WorkspaceResumeEngine.exportJson(appCtx))
+        }
+        if (VisualQaEngine.hasPersistedHistory(appCtx) || VisualQaEngine.history.value.isNotEmpty()) {
+            root.put(KEY_VISUAL_QA_HISTORY, VisualQaEngine.exportJson(appCtx))
         }
         return root
     }
@@ -193,6 +198,11 @@ object BackupBundleCodec {
         root.optJSONObject(KEY_WORKSPACE_CHECKPOINTS)?.let { obj ->
             WorkspaceResumeEngine.importJson(appCtx, obj)
             restored += "workspace checkpoints"
+        }
+
+        root.optJSONObject(KEY_VISUAL_QA_HISTORY)?.let { obj ->
+            VisualQaEngine.importJson(appCtx, obj)
+            restored += "visual qa history"
         }
 
         // Sync live DNS firewall snapshot if either policy or movie protocol changed.

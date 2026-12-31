@@ -160,6 +160,12 @@ jobs:
           echo "Selected test java.io.tmpdir: $TEST_TMPDIR"
           echo "test_tmpdir=$TEST_TMPDIR" >> "$GITHUB_OUTPUT"
 
+      - name: Cache Robolectric jars
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}
+
       - name: Run Unit Tests
         run: |
           TEST_TMPDIR="${{ steps.test_env.outputs.test_tmpdir }}"

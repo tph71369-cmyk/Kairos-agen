@@ -3,8 +3,8 @@
 Assistant identity: **ORIN** (configurable from Settings and reflected consistently across the app).
 
 ## Status Overview
-- **Stages 1–8:** Completed
-- **Next Stage:** **Stage 9** — Researcher, visual intelligence, knowledge graph and analytics (pending after CI build fix)
+- **Stages 1–9:** Completed
+- **Next Stage:** **Stage 10** — Privacy Sentinel, personalisation and remaining advanced capabilities
 
 ---
 
@@ -20,8 +20,8 @@ Assistant identity: **ORIN** (configurable from Settings and reflected consisten
 | Stage 6 | Intelligent planner, study companion and interruption recovery | Completed |
 | Stage 7 | Adaptive Attention Guardian, VPN and app-blocker integration | Completed |
 | Stage 8 | Background missions, automation and self-healing execution (+ Time Archaeologist, Privacy Sentinel, Service State Registry & real-device verification) | Completed |
-| Stage 9 | Researcher, visual intelligence, knowledge graph and analytics | **Next** |
-| Stage 10 | Privacy Sentinel, personalisation and remaining advanced capabilities | Pending |
+| Stage 9 | Researcher, visual intelligence, knowledge graph and analytics | Completed |
+| Stage 10 | Privacy Sentinel, personalisation and remaining advanced capabilities | **Next** |
 | Stage 11 | UI integration, performance optimisation and regression testing | Pending |
 
 ---
