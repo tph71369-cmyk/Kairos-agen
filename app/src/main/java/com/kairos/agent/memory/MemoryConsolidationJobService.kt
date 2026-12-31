@@ -8,6 +8,8 @@ import android.content.ComponentName
 import android.content.Context
 import com.kairos.agent.KairosApplication
 import com.kairos.agent.core.DebugLog
+import com.kairos.agent.core.KairosServiceId
+import com.kairos.agent.core.KairosServiceRegistry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,11 +26,28 @@ class MemoryConsolidationJobService : JobService() {
 
     override fun onStartJob(params: JobParameters?): Boolean {
         val app = application as? KairosApplication ?: return false
+        KairosServiceRegistry.reportStarted(
+            KairosServiceId.MEMORY_JOB,
+            event = "onStartJob",
+            operation = "Consolidation job launched"
+        )
         scope.launch {
             runCatching {
                 app.container.memoryRepository.consolidateNow()
+            }.onSuccess {
+                KairosServiceRegistry.reportOperationSuccess(
+                    KairosServiceId.MEMORY_JOB,
+                    operation = "Memory consolidation completed"
+                )
+                KairosServiceRegistry.reportStopped(KairosServiceId.MEMORY_JOB, event = "jobFinished(success)")
             }.onFailure {
                 DebugLog.error("ConsolidateJob", "Failed: ${it.message}")
+                KairosServiceRegistry.reportFailure(
+                    KairosServiceId.MEMORY_JOB,
+                    reason = it.message ?: "Memory consolidation failed",
+                    event = "jobFinished(error)",
+                    keepCurrentState = false
+                )
             }
             jobFinished(params, false)
         }
@@ -36,6 +55,7 @@ class MemoryConsolidationJobService : JobService() {
     }
 
     override fun onStopJob(params: JobParameters?): Boolean {
+        KairosServiceRegistry.reportStopped(KairosServiceId.MEMORY_JOB, event = "onStopJob")
         scope.cancel()
         return true
     }

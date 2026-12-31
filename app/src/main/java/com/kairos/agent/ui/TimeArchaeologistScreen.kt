@@ -79,7 +79,11 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.kairos.agent.core.UsageAccessHelper
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kairos.agent.intelligence.PrivacySentinel
+import com.kairos.agent.intelligence.SettingsDestination
+import com.kairos.agent.intelligence.UsageStatsDiagnosticSnapshot
+import com.kairos.agent.intelligence.UsageStatsQueryStatus
 import com.kairos.agent.intelligence.AppUsageAggregate
 import com.kairos.agent.intelligence.AppUsageSession
 import com.kairos.agent.intelligence.ArchaeologistInsight
@@ -135,7 +139,10 @@ fun TimeArchaeologistScreen(
     var refreshTick by remember { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(true) }
     var showUsageGuide by remember { mutableStateOf(false) }
+    var showDiagnostics by remember { mutableStateOf(false) }
+    var settingsFeedback by remember { mutableStateOf<String?>(null) }
     var rawReport by remember { mutableStateOf<TimeArchaeologistReport?>(null) }
+    val diagnostic by archaeologist.lastDiagnostic.collectAsStateWithLifecycle()
 
     // Re-read Usage Access & activity automatically whenever returning from Android Settings.
     DisposableEffect(lifecycleOwner) {
@@ -208,7 +215,10 @@ fun TimeArchaeologistScreen(
             InsightActionTarget.APP_BLOCKING -> onOpenAppBlocking()
             InsightActionTarget.DAILY_PLANNER -> onOpenDailyPlanner()
             InsightActionTarget.ANALYTICS -> onOpenAnalytics()
-            InsightActionTarget.USAGE_ACCESS_SETTINGS -> UsageAccessHelper.openUsageAccessSettings(context)
+            InsightActionTarget.USAGE_ACCESS_SETTINGS -> {
+                val res = PrivacySentinel.openSettingsDestinationWithReport(context, SettingsDestination.USAGE_ACCESS)
+                settingsFeedback = res.message
+            }
         }
     }
 
@@ -255,17 +265,46 @@ fun TimeArchaeologistScreen(
             }
 
             item(key = "ta_privacy_strip") {
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ToolTag(text = "ON-DEVICE ONLY", accent = AetherSuccess)
                     ToolTag(
                         text = if (rawReport?.usageAccessGranted == true) "USAGE ACCESS ON" else "KAIROS DATA ONLY",
                         accent = if (rawReport?.usageAccessGranted == true) AetherAccentBright else AetherWarning
                     )
+                    ToolTag(
+                        text = "QUERY: ${diagnostic.queryStatus.label.uppercase()}",
+                        accent = when (diagnostic.queryStatus) {
+                            UsageStatsQueryStatus.AVAILABLE -> AetherSuccess
+                            UsageStatsQueryStatus.EMPTY_HISTORY, UsageStatsQueryStatus.NOT_CHECKED -> AetherAccentBright
+                            UsageStatsQueryStatus.PERMISSION_DENIED -> AetherWarning
+                            else -> AetherError
+                        }
+                    )
                 }
+            }
+
+            if (!settingsFeedback.isNullOrBlank()) {
+                item(key = "ta_settings_feedback") {
+                    AetherSurfaceCard(highlighted = true, contentPadding = 12.dp) {
+                        Text(settingsFeedback.orEmpty(), style = MaterialTheme.typography.bodySmall, color = AetherAccentBright)
+                    }
+                }
+            }
+
+            item(key = "ta_diagnostics_card") {
+                UsageStatsDiagnosticsCard(
+                    diagnostic = diagnostic,
+                    expanded = showDiagnostics,
+                    onToggle = { showDiagnostics = !showDiagnostics },
+                    onOpenSettings = {
+                        val res = PrivacySentinel.openSettingsDestinationWithReport(context, SettingsDestination.USAGE_ACCESS)
+                        settingsFeedback = res.message
+                    }
+                )
             }
 
             if (rawReport?.usageAccessGranted == false) {
@@ -299,7 +338,10 @@ fun TimeArchaeologistScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Button(
-                                onClick = { UsageAccessHelper.openUsageAccessSettings(context) },
+                                onClick = {
+                                    val res = PrivacySentinel.openSettingsDestinationWithReport(context, SettingsDestination.USAGE_ACCESS)
+                                    settingsFeedback = res.message
+                                },
                                 colors = ButtonDefaults.buttonColors(containerColor = AetherAccent, contentColor = AetherOnAccent),
                                 modifier = Modifier
                                     .weight(1f)
@@ -994,3 +1036,111 @@ private fun Drawable.toImageBitmapSafe(px: Int): ImageBitmap? = runCatching {
     draw(canvas)
     bmp.asImageBitmap()
 }.getOrNull()
+
+@Composable
+private fun UsageStatsDiagnosticsCard(
+    diagnostic: UsageStatsDiagnosticSnapshot,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val fmt = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
+    val statusAccent = when (diagnostic.queryStatus) {
+        UsageStatsQueryStatus.AVAILABLE -> AetherSuccess
+        UsageStatsQueryStatus.EMPTY_HISTORY, UsageStatsQueryStatus.NOT_CHECKED -> AetherAccentBright
+        UsageStatsQueryStatus.PERMISSION_DENIED -> AetherWarning
+        else -> AetherError
+    }
+    AetherSurfaceCard(
+        contentPadding = 14.dp,
+        modifier = Modifier.testTag("archaeologist_diagnostics_card")
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "UsageStats Diagnostics",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = AetherTextPrimary
+                )
+                Text(
+                    text = diagnostic.dataAvailabilityNote,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AetherTextMuted,
+                    maxLines = if (expanded) 4 else 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            ToolTag(text = diagnostic.queryStatus.label.uppercase(), accent = statusAccent)
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        OutlinedButton(
+            onClick = onToggle,
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .testTag("archaeologist_toggle_diagnostics_btn")
+        ) {
+            Text(if (expanded) "Hide Diagnostics" else "Show Diagnostics")
+        }
+        AnimatedVisibility(visible = expanded) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = "Access status: ${if (diagnostic.usageAccessGranted) "Granted (PACKAGE_USAGE_STATS)" else "Not granted"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AetherTextSecondary
+                )
+                Text(
+                    text = "Last successful query: ${if (diagnostic.lastSuccessfulQueryMs > 0L) fmt.format(Date(diagnostic.lastSuccessfulQueryMs)) else "None yet"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AetherTextSecondary
+                )
+                Text(
+                    text = "Last query attempt: ${if (diagnostic.lastQueryAttemptMs > 0L) fmt.format(Date(diagnostic.lastQueryAttemptMs)) else "Never"} (${diagnostic.lastRangeLabel.ifBlank { "—" }})",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AetherTextSecondary
+                )
+                Text(
+                    text = "Records: ${diagnostic.rawEventCount} events · ${diagnostic.dailyStatsCount} daily stats · ${diagnostic.pairedSessionCount} sessions",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AetherTextSecondary
+                )
+                val orderLabel = when (diagnostic.eventsChronological) {
+                    true -> "Chronological (verified)"
+                    false -> "Out-of-order (sorted before pairing)"
+                    null -> "No events returned"
+                }
+                Text(
+                    text = "Event ordering: $orderLabel · Daily fallback: ${if (diagnostic.usedFallbackIntervalStats) "Yes" else "No"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AetherTextMuted
+                )
+                if (!diagnostic.errorDetail.isNullOrBlank()) {
+                    Text(
+                        text = "Error: ${diagnostic.errorDetail}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AetherError
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("archaeologist_diag_open_settings_btn")
+                ) {
+                    Text("Open Usage Access Settings")
+                }
+            }
+        }
+    }
+}
+

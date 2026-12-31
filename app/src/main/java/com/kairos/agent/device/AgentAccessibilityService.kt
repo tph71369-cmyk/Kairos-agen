@@ -15,6 +15,8 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.kairos.agent.core.AgentConfig
 import com.kairos.agent.core.DebugLog
+import com.kairos.agent.core.KairosServiceId
+import com.kairos.agent.core.KairosServiceRegistry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -111,6 +113,7 @@ class AgentAccessibilityService : AccessibilityService() {
     private val screenshotMutex = Mutex()
     private var lastScreenshotAtMs = 0L
     private var lastPolicyKickAtMs = 0L
+    @Volatile private var lastHeartbeatReportMs = 0L
     @Volatile private var lastBlockedPkg: String = ""
 
     override fun onServiceConnected() {
@@ -123,6 +126,11 @@ class AgentAccessibilityService : AccessibilityService() {
         } else {
             "Requires API 30+"
         }
+        KairosServiceRegistry.reportStarted(
+            KairosServiceId.ACCESSIBILITY,
+            event = "onServiceConnected",
+            operation = "Accessibility bound (API ${Build.VERSION.SDK_INT})"
+        )
         DebugLog.info("A11y", "AgentAccessibilityService connected (canTakeScreenshot=${Build.VERSION.SDK_INT >= Build.VERSION_CODES.R})")
         ioScope.launch {
             runCatching { com.kairos.agent.skills.DistractionMonitor.refreshNow(this@AgentAccessibilityService) }
@@ -133,6 +141,13 @@ class AgentAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val now = System.currentTimeMillis()
+        if (now - lastHeartbeatReportMs >= 15_000L) {
+            lastHeartbeatReportMs = now
+            KairosServiceRegistry.reportHeartbeat(
+                KairosServiceId.ACCESSIBILITY,
+                operation = "Accessibility event received"
+            )
+        }
         val evPkg = event.packageName?.toString().orEmpty()
         val isOwnApp = evPkg.equals(packageName, ignoreCase = true)
 
@@ -287,6 +302,11 @@ class AgentAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
+        KairosServiceRegistry.reportFailure(
+            KairosServiceId.ACCESSIBILITY,
+            reason = "Accessibility feedback interrupted by Android",
+            event = "onInterrupt"
+        )
         DebugLog.warn("A11y", "AgentAccessibilityService interrupted")
     }
 
@@ -299,6 +319,7 @@ class AgentAccessibilityService : AccessibilityService() {
         }
         if (instance === this) instance = null
         _isConnected.value = false
+        KairosServiceRegistry.reportStopped(KairosServiceId.ACCESSIBILITY, event = "onDestroy")
         DebugLog.info("A11y", "AgentAccessibilityService destroyed")
         super.onDestroy()
     }

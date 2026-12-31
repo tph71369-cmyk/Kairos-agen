@@ -16,7 +16,13 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import com.kairos.agent.core.KairosSensorSessionState
+import com.kairos.agent.core.KairosSensorStatus
+import com.kairos.agent.core.KairosServiceId
+import com.kairos.agent.core.KairosServiceRegistry
 import com.kairos.agent.core.KairosSettings
+import com.kairos.agent.core.ServiceLifecycleState
+import com.kairos.agent.core.ServiceRegistryEntry
 import com.kairos.agent.core.UsageAccessHelper
 import com.kairos.agent.device.AgentAccessibilityService
 import com.kairos.agent.device.NotificationHub
@@ -82,6 +88,12 @@ data class ServiceAuditItem(
     val name: String,
     val componentClass: String,
     val state: ServiceState,
+    val lifecycleState: ServiceLifecycleState = ServiceLifecycleState.UNKNOWN,
+    val lastLifecycleEvent: String = "No lifecycle callback received yet",
+    val lastHeartbeatMs: Long = 0L,
+    val lastSuccessfulOperation: String = "None recorded",
+    val failureReason: String? = null,
+    val restartCount: Int = 0,
     val statusDetail: String,
     val dependentFeatures: String,
     val destination: SettingsDestination? = null
@@ -90,7 +102,7 @@ data class ServiceAuditItem(
 enum class PrivacySignalSource(val label: String) {
     ANDROID_SYSTEM("Android OS"),
     KAIROS_RUNTIME("Kairos Runtime"),
-    UNAVAILABLE_FROM_OS("Not exposed by OS")
+    OS_RESTRICTED("OS Restricted")
 }
 
 data class PrivacyActivityItem(
@@ -99,7 +111,17 @@ data class PrivacyActivityItem(
     val value: String,
     val detail: String,
     val source: PrivacySignalSource,
-    val isActiveNow: Boolean = false
+    val isActiveNow: Boolean = false,
+    val actionDestination: SettingsDestination? = null,
+    val actionLabel: String? = null
+)
+
+data class SettingsLaunchResult(
+    val opened: Boolean,
+    val usedFallback: Boolean,
+    val resolvedAction: String?,
+    val attemptedActions: List<String>,
+    val message: String
 )
 
 data class PrivacyDisclosureSection(
@@ -145,6 +167,8 @@ data class SentinelSystemInputs(
     val memoryJobScheduled: Boolean,
     val localOnlyModeEnabled: Boolean,
     val configuredCloudProviders: List<String>,
+    val registryEntries: Map<KairosServiceId, ServiceRegistryEntry> = emptyMap(),
+    val kairosSensorStatus: KairosSensorStatus = KairosSensorStatus(),
     val checkedAtMs: Long = System.currentTimeMillis()
 )
 
@@ -266,7 +290,9 @@ class PrivacySentinel(private val context: Context? = null) {
                 cameraServiceRunning = FrontGestureWatcher.isCameraForegroundServiceActive(),
                 memoryJobScheduled = memoryJobScheduled,
                 localOnlyModeEnabled = settings.localOnlyMode,
-                configuredCloudProviders = configuredProviderNames(settings)
+                configuredCloudProviders = configuredProviderNames(settings),
+                registryEntries = KairosServiceRegistry.snapshot().associateBy { it.serviceId },
+                kairosSensorStatus = KairosServiceRegistry.sensorStatus.value
             )
         )
     }
@@ -538,17 +564,38 @@ class PrivacySentinel(private val context: Context? = null) {
                 else -> "Grant Notification Access in Settings to enable local notification triage."
             }
 
+            val regMap = inputs.registryEntries
+            fun regFor(id: KairosServiceId): ServiceRegistryEntry =
+                regMap[id]?.let { KairosServiceRegistry.effectiveEntry(it, inputs.checkedAtMs) }
+                    ?: ServiceRegistryEntry(serviceId = id)
+
+            val agentReg = regFor(KairosServiceId.AGENT_FGS)
+            val a11yReg = regFor(KairosServiceId.ACCESSIBILITY)
+            val notifReg = regFor(KairosServiceId.NOTIFICATION_HUB)
+            val overlayReg = regFor(KairosServiceId.OVERLAY)
+            val firewallReg = regFor(KairosServiceId.DNS_FIREWALL)
+            val cameraReg = regFor(KairosServiceId.CAMERA_GUARD)
+            val memoryReg = regFor(KairosServiceId.MEMORY_JOB)
+
             val services = listOf(
                 ServiceAuditItem(
                     id = "agent_fgs",
                     name = "AgentForegroundService",
                     componentClass = "com.kairos.agent.service.AgentForegroundService",
                     state = when {
-                        inputs.agentServiceRunning -> ServiceState.ACTIVE
+                        inputs.agentServiceRunning || agentReg.state == ServiceLifecycleState.STARTED -> ServiceState.ACTIVE
+                        agentReg.state == ServiceLifecycleState.STALE -> ServiceState.RESTRICTED_BY_ANDROID
                         !micGranted -> ServiceState.PERMISSION_REQUIRED
                         else -> ServiceState.INACTIVE
                     },
+                    lifecycleState = agentReg.state,
+                    lastLifecycleEvent = agentReg.lastLifecycleEvent,
+                    lastHeartbeatMs = agentReg.lastHeartbeatMs,
+                    lastSuccessfulOperation = agentReg.lastSuccessfulOperation,
+                    failureReason = agentReg.failureReason,
+                    restartCount = agentReg.restartCount,
                     statusDetail = when {
+                        agentReg.state == ServiceLifecycleState.STALE -> "Heartbeat expired while marked STARTED — check OEM battery killer."
                         inputs.agentServiceRunning -> "Running in foreground (voice/projection controller)."
                         !micGranted -> "Microphone permission required to start listening."
                         else -> "Standby — not currently running."
@@ -561,6 +608,12 @@ class PrivacySentinel(private val context: Context? = null) {
                     name = "AgentAccessibilityService",
                     componentClass = "com.kairos.agent.device.AgentAccessibilityService",
                     state = a11yServiceState,
+                    lifecycleState = a11yReg.state,
+                    lastLifecycleEvent = a11yReg.lastLifecycleEvent,
+                    lastHeartbeatMs = a11yReg.lastHeartbeatMs,
+                    lastSuccessfulOperation = a11yReg.lastSuccessfulOperation,
+                    failureReason = a11yReg.failureReason,
+                    restartCount = a11yReg.restartCount,
                     statusDetail = a11yServiceDetail,
                     dependentFeatures = "Screen reading, automation, App Blocking, Teach Mode",
                     destination = SettingsDestination.ACCESSIBILITY
@@ -570,6 +623,12 @@ class PrivacySentinel(private val context: Context? = null) {
                     name = "NotificationHub",
                     componentClass = "com.kairos.agent.device.NotificationHub",
                     state = notifServiceState,
+                    lifecycleState = notifReg.state,
+                    lastLifecycleEvent = notifReg.lastLifecycleEvent,
+                    lastHeartbeatMs = notifReg.lastHeartbeatMs,
+                    lastSuccessfulOperation = notifReg.lastSuccessfulOperation,
+                    failureReason = notifReg.failureReason,
+                    restartCount = notifReg.restartCount,
                     statusDetail = notifServiceDetail,
                     dependentFeatures = "Focus notification triage",
                     destination = SettingsDestination.NOTIFICATION_LISTENER
@@ -579,10 +638,16 @@ class PrivacySentinel(private val context: Context? = null) {
                     name = "LiveAssistantOverlayService",
                     componentClass = "com.kairos.agent.ui.LiveAssistantOverlayService",
                     state = when {
-                        inputs.overlayServiceRunning -> ServiceState.ACTIVE
+                        inputs.overlayServiceRunning || overlayReg.state == ServiceLifecycleState.STARTED -> ServiceState.ACTIVE
                         !inputs.overlayGranted -> ServiceState.PERMISSION_REQUIRED
                         else -> ServiceState.INACTIVE
                     },
+                    lifecycleState = overlayReg.state,
+                    lastLifecycleEvent = overlayReg.lastLifecycleEvent,
+                    lastHeartbeatMs = overlayReg.lastHeartbeatMs,
+                    lastSuccessfulOperation = overlayReg.lastSuccessfulOperation,
+                    failureReason = overlayReg.failureReason,
+                    restartCount = overlayReg.restartCount,
                     statusDetail = when {
                         inputs.overlayServiceRunning -> "Floating overlay service running."
                         !inputs.overlayGranted -> "Display Over Other Apps permission required."
@@ -596,10 +661,16 @@ class PrivacySentinel(private val context: Context? = null) {
                     name = "StudyDnsFirewallService",
                     componentClass = "com.kairos.agent.skills.StudyDnsFirewallService",
                     state = when {
-                        inputs.firewallServiceActive -> ServiceState.ACTIVE
-                        !inputs.vpnPrepared -> ServiceState.PERMISSION_REQUIRED
+                        inputs.firewallServiceActive || firewallReg.state == ServiceLifecycleState.STARTED -> ServiceState.ACTIVE
+                        !inputs.vpnPrepared || firewallReg.state == ServiceLifecycleState.PERMISSION_REQUIRED -> ServiceState.PERMISSION_REQUIRED
                         else -> ServiceState.INACTIVE
                     },
+                    lifecycleState = firewallReg.state,
+                    lastLifecycleEvent = firewallReg.lastLifecycleEvent,
+                    lastHeartbeatMs = firewallReg.lastHeartbeatMs,
+                    lastSuccessfulOperation = firewallReg.lastSuccessfulOperation,
+                    failureReason = firewallReg.failureReason,
+                    restartCount = firewallReg.restartCount,
                     statusDetail = when {
                         inputs.firewallServiceActive -> "Local DNS VPN tunnel active."
                         !inputs.vpnPrepared -> "VPN consent required before enabling Study DNS Firewall."
@@ -613,10 +684,16 @@ class PrivacySentinel(private val context: Context? = null) {
                     name = "CameraGuardForegroundService",
                     componentClass = "com.kairos.agent.skills.CameraGuardForegroundService",
                     state = when {
-                        inputs.cameraServiceRunning -> ServiceState.ACTIVE
-                        !camGranted -> ServiceState.PERMISSION_REQUIRED
+                        inputs.cameraServiceRunning || cameraReg.state == ServiceLifecycleState.STARTED -> ServiceState.ACTIVE
+                        !camGranted || cameraReg.state == ServiceLifecycleState.PERMISSION_REQUIRED -> ServiceState.PERMISSION_REQUIRED
                         else -> ServiceState.INACTIVE
                     },
+                    lifecycleState = cameraReg.state,
+                    lastLifecycleEvent = cameraReg.lastLifecycleEvent,
+                    lastHeartbeatMs = cameraReg.lastHeartbeatMs,
+                    lastSuccessfulOperation = cameraReg.lastSuccessfulOperation,
+                    failureReason = cameraReg.failureReason,
+                    restartCount = cameraReg.restartCount,
                     statusDetail = when {
                         inputs.cameraServiceRunning -> "Front camera gesture/guardian pipeline active."
                         !camGranted -> "Camera permission required."
@@ -629,11 +706,17 @@ class PrivacySentinel(private val context: Context? = null) {
                     id = "memory_job",
                     name = "MemoryConsolidationJobService",
                     componentClass = "com.kairos.agent.memory.MemoryConsolidationJobService",
-                    state = ServiceState.INACTIVE,
-                    statusDetail = if (inputs.memoryJobScheduled) {
-                        "Scheduled via JobScheduler (runs nightly while charging)."
-                    } else {
-                        "Not currently scheduled."
+                    state = if (memoryReg.state == ServiceLifecycleState.STARTED) ServiceState.ACTIVE else ServiceState.INACTIVE,
+                    lifecycleState = memoryReg.state,
+                    lastLifecycleEvent = memoryReg.lastLifecycleEvent,
+                    lastHeartbeatMs = memoryReg.lastHeartbeatMs,
+                    lastSuccessfulOperation = memoryReg.lastSuccessfulOperation,
+                    failureReason = memoryReg.failureReason,
+                    restartCount = memoryReg.restartCount,
+                    statusDetail = when {
+                        memoryReg.state == ServiceLifecycleState.STARTED -> "Nightly consolidation job currently executing."
+                        inputs.memoryJobScheduled -> "Scheduled via JobScheduler (runs nightly while charging)."
+                        else -> "Not currently scheduled."
                     },
                     dependentFeatures = "Nightly on-device memory consolidation",
                     destination = SettingsDestination.BATTERY_OPTIMIZATION
@@ -643,10 +726,21 @@ class PrivacySentinel(private val context: Context? = null) {
                     name = "Quick Settings Tiles (4)",
                     componentClass = "TeachTileService · FocusTileService · BlockerTileService · GestureTileService",
                     state = ServiceState.NOT_AVAILABLE,
+                    lifecycleState = ServiceLifecycleState.UNKNOWN,
+                    lastLifecycleEvent = "Managed by Android System UI",
                     statusDetail = "On-demand system tiles managed by Android System UI — Android does not report live tile state here.",
                     dependentFeatures = "Quick Settings shortcuts"
                 )
             )
+
+            val ownMic = inputs.kairosSensorStatus.microphone
+            val ownCam = inputs.kairosSensorStatus.camera
+            val micActiveNow = inputs.agentServiceRunning ||
+                ownMic.state == KairosSensorSessionState.ACTIVE ||
+                ownMic.state == KairosSensorSessionState.RECORDING
+            val camActiveNow = inputs.cameraServiceRunning ||
+                ownCam.state == KairosSensorSessionState.ACTIVE ||
+                ownCam.state == KairosSensorSessionState.RECORDING
 
             val activitySignals = listOf(
                 PrivacyActivityItem(
@@ -679,23 +773,39 @@ class PrivacySentinel(private val context: Context? = null) {
                     value = if (inputs.usageAccessGranted) "Allowed" else "Not granted",
                     detail = "Verified live via AppOpsManager.OPSTR_GET_USAGE_STATS.",
                     source = PrivacySignalSource.ANDROID_SYSTEM,
-                    isActiveNow = inputs.usageAccessGranted
+                    isActiveNow = inputs.usageAccessGranted,
+                    actionDestination = SettingsDestination.USAGE_ACCESS,
+                    actionLabel = "Usage Access"
                 ),
                 PrivacyActivityItem(
-                    id = "sig_mic_cam_kairos",
-                    title = "Kairos Mic & Camera Pipelines",
-                    value = "Mic: ${if (inputs.agentServiceRunning) "Running" else "Idle"} · Cam: ${if (inputs.cameraServiceRunning) "Running" else "Idle"}",
-                    detail = "Reflects Kairos's own foreground services only.",
+                    id = "sig_mic_kairos",
+                    title = "Kairos Microphone Session (Own App Only)",
+                    value = "Perm: ${if (micGranted) "Granted" else "Denied"} · Session: ${if (micActiveNow && ownMic.state == KairosSensorSessionState.IDLE) "Active" else ownMic.state.label}",
+                    detail = "Tracked strictly from Kairos's own voice service lifecycle (${ownMic.owner}). ${ownMic.detail}.",
                     source = PrivacySignalSource.KAIROS_RUNTIME,
-                    isActiveNow = inputs.agentServiceRunning || inputs.cameraServiceRunning
+                    isActiveNow = micActiveNow,
+                    actionDestination = SettingsDestination.APP_DETAILS,
+                    actionLabel = "App Permissions"
+                ),
+                PrivacyActivityItem(
+                    id = "sig_cam_kairos",
+                    title = "Kairos Camera Session (Own App Only)",
+                    value = "Perm: ${if (camGranted) "Granted" else "Denied"} · Session: ${if (camActiveNow && ownCam.state == KairosSensorSessionState.IDLE) "Active" else ownCam.state.label}",
+                    detail = "Tracked strictly from Kairos's own CameraGuard lifecycle (${ownCam.owner}). ${ownCam.detail}.",
+                    source = PrivacySignalSource.KAIROS_RUNTIME,
+                    isActiveNow = camActiveNow,
+                    actionDestination = SettingsDestination.APP_DETAILS,
+                    actionLabel = "App Permissions"
                 ),
                 PrivacyActivityItem(
                     id = "sig_os_history",
-                    title = "Other Apps' Mic / Camera / Permission History",
-                    value = "Unavailable",
-                    detail = "Android does not expose other apps' sensor usage logs to third-party apps. Open Android Privacy Dashboard to inspect system-wide history.",
-                    source = PrivacySignalSource.UNAVAILABLE_FROM_OS,
-                    isActiveNow = false
+                    title = "Other Apps' Mic & Camera Access History",
+                    value = "OS_RESTRICTED",
+                    detail = "Kairos cannot retrieve complete system-wide microphone or camera access history through public Android APIs. Open Android Privacy Dashboard to review other apps' access.",
+                    source = PrivacySignalSource.OS_RESTRICTED,
+                    isActiveNow = false,
+                    actionDestination = SettingsDestination.SYSTEM_PRIVACY,
+                    actionLabel = "Open Privacy Dashboard"
                 )
             )
 
@@ -748,49 +858,126 @@ class PrivacySentinel(private val context: Context? = null) {
             )
         }
 
-        fun buildSettingsIntent(context: Context, destination: SettingsDestination): Intent = when (destination) {
-            SettingsDestination.APP_DETAILS -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                data = Uri.parse("package:${context.packageName}")
+        const val ACTION_PRIVACY_DASHBOARD = "android.settings.PRIVACY_DASHBOARD"
+
+        /**
+         * Ordered intent candidate chain for each settings destination so OEMs/HyperOS/emulators
+         * that omit a specific settings Activity fall back cleanly without crashing.
+         */
+        fun buildSettingsIntentCandidates(
+            context: Context,
+            destination: SettingsDestination
+        ): List<Intent> {
+            val pkgUri = Uri.parse("package:${context.packageName}")
+            val appDetails = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = pkgUri
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            SettingsDestination.ACCESSIBILITY -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            SettingsDestination.NOTIFICATION_LISTENER -> Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            SettingsDestination.USAGE_ACCESS -> UsageAccessHelper.buildSettingsIntent()
-            SettingsDestination.OVERLAY -> Intent(
-                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                Uri.parse("package:${context.packageName}")
-            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            SettingsDestination.BATTERY_OPTIMIZATION -> Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            SettingsDestination.EXACT_ALARM -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                Intent(
-                    Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                    Uri.parse("package:${context.packageName}")
-                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            } else {
-                buildSettingsIntent(context, SettingsDestination.APP_DETAILS)
+            val genericSettings = Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            return when (destination) {
+                SettingsDestination.APP_DETAILS -> listOf(appDetails, genericSettings)
+                SettingsDestination.ACCESSIBILITY -> listOf(
+                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    appDetails,
+                    genericSettings
+                )
+                SettingsDestination.NOTIFICATION_LISTENER -> listOf(
+                    Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    appDetails,
+                    genericSettings
+                )
+                SettingsDestination.USAGE_ACCESS -> listOf(
+                    UsageAccessHelper.buildSettingsIntent().apply { data = pkgUri },
+                    UsageAccessHelper.buildSettingsIntent(),
+                    appDetails,
+                    genericSettings
+                )
+                SettingsDestination.OVERLAY -> listOf(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkgUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    appDetails,
+                    genericSettings
+                )
+                SettingsDestination.BATTERY_OPTIMIZATION -> listOf(
+                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    appDetails,
+                    genericSettings
+                )
+                SettingsDestination.EXACT_ALARM -> buildList {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        add(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkgUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        add(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                    add(appDetails)
+                    add(genericSettings)
+                }
+                SettingsDestination.VPN_SETTINGS -> listOf(
+                    Intent(Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    genericSettings
+                )
+                SettingsDestination.SYSTEM_PRIVACY -> buildList {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        add(Intent(ACTION_PRIVACY_DASHBOARD).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                    add(Intent(Settings.ACTION_PRIVACY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    add(genericSettings)
+                    add(appDetails)
+                }
+                SettingsDestination.KAIROS_PRIVACY_SETTINGS -> listOf(appDetails, genericSettings)
             }
-            SettingsDestination.VPN_SETTINGS -> Intent(Settings.ACTION_VPN_SETTINGS)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            SettingsDestination.SYSTEM_PRIVACY -> Intent(Settings.ACTION_PRIVACY_SETTINGS)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            SettingsDestination.KAIROS_PRIVACY_SETTINGS -> buildSettingsIntent(context, SettingsDestination.APP_DETAILS)
         }
 
-        fun openSettingsDestination(context: Context, destination: SettingsDestination): Boolean {
-            val primary = buildSettingsIntent(context, destination)
-            val opened = runCatching {
-                context.startActivity(primary)
-                true
-            }.getOrDefault(false)
-            if (opened) return true
-            return runCatching {
-                context.startActivity(buildSettingsIntent(context, SettingsDestination.APP_DETAILS))
-                true
-            }.getOrDefault(false)
+        fun buildSettingsIntent(context: Context, destination: SettingsDestination): Intent =
+            buildSettingsIntentCandidates(context, destination).first()
+
+        fun resolveFirstAvailableIntent(context: Context, destination: SettingsDestination): Intent? {
+            val pm = context.packageManager
+            return buildSettingsIntentCandidates(context, destination).firstOrNull { candidate ->
+                runCatching { candidate.resolveActivity(pm) != null }.getOrDefault(false)
+            }
         }
+
+        fun openSettingsDestinationWithReport(
+            context: Context,
+            destination: SettingsDestination
+        ): SettingsLaunchResult {
+            val candidates = buildSettingsIntentCandidates(context, destination)
+            val attempted = mutableListOf<String>()
+            candidates.forEachIndexed { idx, intent ->
+                val actionName = intent.action ?: intent.toString()
+                attempted += actionName
+                val launched = runCatching {
+                    context.startActivity(intent)
+                    true
+                }.getOrDefault(false)
+                if (launched) {
+                    val usedFallback = idx > 0
+                    val msg = if (usedFallback) {
+                        "${destination.label} primary screen unavailable; opened fallback ($actionName). Changes refresh when you return."
+                    } else {
+                        "Opened ${destination.label}. Changes refresh automatically when you return."
+                    }
+                    return SettingsLaunchResult(
+                        opened = true,
+                        usedFallback = usedFallback,
+                        resolvedAction = actionName,
+                        attemptedActions = attempted,
+                        message = msg
+                    )
+                }
+            }
+            return SettingsLaunchResult(
+                opened = false,
+                usedFallback = false,
+                resolvedAction = null,
+                attemptedActions = attempted,
+                message = "No compatible Settings screen found for ${destination.label} on this device."
+            )
+        }
+
+        fun openSettingsDestination(context: Context, destination: SettingsDestination): Boolean =
+            openSettingsDestinationWithReport(context, destination).opened
 
         private fun isServiceListedInSecureSetting(
             context: Context,

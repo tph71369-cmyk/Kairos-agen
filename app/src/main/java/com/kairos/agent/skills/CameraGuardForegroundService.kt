@@ -20,6 +20,9 @@ import androidx.lifecycle.LifecycleRegistry
 import com.example.MainActivity
 import com.example.R
 import com.kairos.agent.core.DebugLog
+import com.kairos.agent.core.KairosSensorSessionState
+import com.kairos.agent.core.KairosServiceId
+import com.kairos.agent.core.KairosServiceRegistry
 import com.kairos.agent.ui.LiveAssistantOverlayService
 
 /**
@@ -36,6 +39,7 @@ class CameraGuardForegroundService : Service(), LifecycleOwner {
     override fun onCreate() {
         super.onCreate()
         ensureChannel()
+        KairosServiceRegistry.reportCreated(KairosServiceId.CAMERA_GUARD, event = "onCreate")
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
     }
 
@@ -44,6 +48,12 @@ class CameraGuardForegroundService : Service(), LifecycleOwner {
             FrontGestureWatcher.setVideoRecordingActive(false)
             FrontGestureWatcher.stop(preserveErrorStatus = intent.getBooleanExtra(EXTRA_PRESERVE_ERROR, false))
             FrontGestureWatcher.markCameraForegroundServiceActive(false)
+            KairosServiceRegistry.reportStopped(KairosServiceId.CAMERA_GUARD, event = "ACTION_STOP")
+            KairosServiceRegistry.reportCameraSession(
+                state = KairosSensorSessionState.IDLE,
+                owner = "CameraGuardForegroundService",
+                detail = "Camera guard stopped"
+            )
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
@@ -73,6 +83,11 @@ class CameraGuardForegroundService : Service(), LifecycleOwner {
         if (startRecordingAfterBind) {
             FrontGestureWatcher.setVideoRecordingActive(true)
             FrontGestureWatcher.armThreatBurst()
+            KairosServiceRegistry.reportCameraSession(
+                state = KairosSensorSessionState.RECORDING,
+                owner = "CameraGuardForegroundService",
+                detail = "Threat burst recording active"
+            )
             LiveAssistantOverlayService.postCameraStatus("CAM: Recording threat")
             LiveAssistantOverlayService.postGestureDebug(FrontGestureWatcher.debugStatsLine())
             DebugLog.warn("CameraGuardFgs", "Threat recording started at ${System.currentTimeMillis()}")
@@ -82,6 +97,16 @@ class CameraGuardForegroundService : Service(), LifecycleOwner {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
             != PackageManager.PERMISSION_GRANTED
         ) {
+            KairosServiceRegistry.reportPermissionRequired(
+                KairosServiceId.CAMERA_GUARD,
+                reason = "CAMERA permission missing",
+                event = "onStartCommand"
+            )
+            KairosServiceRegistry.reportCameraSession(
+                state = KairosSensorSessionState.PERMISSION_REQUIRED,
+                owner = "CameraGuardForegroundService",
+                detail = "Grant Camera permission in Android Settings"
+            )
             FrontGestureWatcher.reportCameraError("CAMERA permission missing — grant it in Settings.")
             stopSelf()
             return START_NOT_STICKY
@@ -100,7 +125,19 @@ class CameraGuardForegroundService : Service(), LifecycleOwner {
             }
             true
         }.getOrElse { err ->
-            FrontGestureWatcher.reportCameraError("Camera FGS start failed (${err::class.simpleName}): ${err.message}")
+            val msg = "Camera FGS start failed (${err::class.simpleName}): ${err.message}"
+            KairosServiceRegistry.reportFailure(
+                KairosServiceId.CAMERA_GUARD,
+                reason = msg,
+                event = "startForeground",
+                keepCurrentState = false
+            )
+            KairosServiceRegistry.reportCameraSession(
+                state = KairosSensorSessionState.ERROR,
+                owner = "CameraGuardForegroundService",
+                detail = msg
+            )
+            FrontGestureWatcher.reportCameraError(msg)
             false
         }
         if (!fgsOk) {
@@ -114,6 +151,12 @@ class CameraGuardForegroundService : Service(), LifecycleOwner {
         FrontGestureWatcher.markCameraForegroundServiceActive(true)
         FrontGestureWatcher.setOnPipelineStoppedListener { preserveErr ->
             FrontGestureWatcher.markCameraForegroundServiceActive(false)
+            KairosServiceRegistry.reportStopped(KairosServiceId.CAMERA_GUARD, event = "pipeline_stopped")
+            KairosServiceRegistry.reportCameraSession(
+                state = KairosSensorSessionState.IDLE,
+                owner = "CameraGuardForegroundService",
+                detail = "Camera pipeline closed"
+            )
             runCatching {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
@@ -131,10 +174,31 @@ class CameraGuardForegroundService : Service(), LifecycleOwner {
         )
         if (!started) {
             FrontGestureWatcher.markCameraForegroundServiceActive(false)
+            KairosServiceRegistry.reportFailure(
+                KairosServiceId.CAMERA_GUARD,
+                reason = "FrontGestureWatcher failed to start camera pipeline",
+                event = "FrontGestureWatcher.start",
+                keepCurrentState = false
+            )
+            KairosServiceRegistry.reportCameraSession(
+                state = KairosSensorSessionState.ERROR,
+                owner = "CameraGuardForegroundService",
+                detail = "Camera pipeline failed to bind"
+            )
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
+        KairosServiceRegistry.reportStarted(
+            KairosServiceId.CAMERA_GUARD,
+            event = intent?.action ?: "ACTION_START",
+            operation = if (alwaysOn) "Always-on camera guard active" else "Gesture camera pipeline active"
+        )
+        KairosServiceRegistry.reportCameraSession(
+            state = if (startRecordingAfterBind) KairosSensorSessionState.RECORDING else KairosSensorSessionState.ACTIVE,
+            owner = "CameraGuardForegroundService",
+            detail = if (startRecordingAfterBind) "Threat burst recording active" else "On-device hand/eye gesture analysis"
+        )
         return START_NOT_STICKY
     }
 
@@ -144,6 +208,12 @@ class CameraGuardForegroundService : Service(), LifecycleOwner {
             FrontGestureWatcher.stop(preserveErrorStatus = false)
         }
         FrontGestureWatcher.markCameraForegroundServiceActive(false)
+        KairosServiceRegistry.reportStopped(KairosServiceId.CAMERA_GUARD, event = "onDestroy")
+        KairosServiceRegistry.reportCameraSession(
+            state = KairosSensorSessionState.IDLE,
+            owner = "CameraGuardForegroundService",
+            detail = "Service destroyed"
+        )
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)

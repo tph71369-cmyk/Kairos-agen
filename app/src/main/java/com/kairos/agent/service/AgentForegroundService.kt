@@ -17,6 +17,9 @@ import com.example.MainActivity
 import com.example.R
 import com.kairos.agent.KairosApplication
 import com.kairos.agent.core.DebugLog
+import com.kairos.agent.core.KairosSensorSessionState
+import com.kairos.agent.core.KairosServiceId
+import com.kairos.agent.core.KairosServiceRegistry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -43,6 +46,7 @@ class AgentForegroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         _isServiceRunning.value = true
+        KairosServiceRegistry.reportCreated(KairosServiceId.AGENT_FGS, event = "onCreate")
         createNotificationChannel()
         DebugLog.info("Service", "AgentForegroundService created")
     }
@@ -55,9 +59,16 @@ class AgentForegroundService : Service() {
 
         startStatusWatcher(coordinator.isPaused, liveStream)
 
+        val isRetryOrRedelivery = (flags and (START_FLAG_RETRY or START_FLAG_REDELIVERY)) != 0
         when (intent?.action) {
             ACTION_STOP -> {
                 _isServiceRunning.value = false
+                KairosServiceRegistry.reportStopped(KairosServiceId.AGENT_FGS, event = "ACTION_STOP")
+                KairosServiceRegistry.reportMicrophoneSession(
+                    state = KairosSensorSessionState.IDLE,
+                    owner = "AgentForegroundService",
+                    detail = "Voice foreground service stopped"
+                )
                 coordinator.triggerStop()
                 coordinator.stopListeningService()
                 liveStream.stop(manual = true)
@@ -70,7 +81,17 @@ class AgentForegroundService : Service() {
             }
             ACTION_TOGGLE_PAUSE -> {
                 coordinator.togglePause()
-                updateNotification(coordinator.isPaused.value, liveStream.isLive.value)
+                val paused = coordinator.isPaused.value
+                KairosServiceRegistry.reportHeartbeat(
+                    KairosServiceId.AGENT_FGS,
+                    operation = if (paused) "Paused voice listener" else "Resumed voice listener"
+                )
+                KairosServiceRegistry.reportMicrophoneSession(
+                    state = if (paused) KairosSensorSessionState.PAUSED else KairosSensorSessionState.ACTIVE,
+                    owner = "AgentForegroundService",
+                    detail = if (paused) "Paused by user action" else "Voice listener active"
+                )
+                updateNotification(paused, liveStream.isLive.value)
                 return START_STICKY
             }
             ACTION_START_PROJECTION -> {
@@ -88,15 +109,32 @@ class AgentForegroundService : Service() {
                 if (resultCode == Activity.RESULT_OK && projData != null) {
                     val started = liveStream.start(resultCode, projData)
                     if (started) {
+                        KairosServiceRegistry.reportStarted(
+                            KairosServiceId.AGENT_FGS,
+                            event = "ACTION_START_PROJECTION",
+                            operation = "MediaProjection live stream started",
+                            isRestart = isRetryOrRedelivery
+                        )
                         mirrorJob?.cancel()
                         mirrorJob = serviceScope.launch {
                             liveStream.latestFrame.collect { bmp ->
                                 if (overlay.isShowing.value) overlay.updateFrame(bmp)
                             }
                         }
+                    } else {
+                        KairosServiceRegistry.reportFailure(
+                            KairosServiceId.AGENT_FGS,
+                            reason = "MediaProjection failed to start",
+                            event = "ACTION_START_PROJECTION"
+                        )
                     }
                     updateNotification(coordinator.isPaused.value, started)
                 } else {
+                    KairosServiceRegistry.reportFailure(
+                        KairosServiceId.AGENT_FGS,
+                        reason = "Missing MediaProjection grant token",
+                        event = "ACTION_START_PROJECTION"
+                    )
                     DebugLog.warn("Service", "Missing MediaProjection grant token")
                     updateNotification(coordinator.isPaused.value, false)
                 }
@@ -106,11 +144,32 @@ class AgentForegroundService : Service() {
                 mirrorJob?.cancel()
                 liveStream.stop(manual = true)
                 overlay.hide()
+                KairosServiceRegistry.reportHeartbeat(
+                    KairosServiceId.AGENT_FGS,
+                    operation = "MediaProjection stopped"
+                )
                 updateNotification(coordinator.isPaused.value, false)
                 return START_STICKY
             }
             else -> {
+                if (isRetryOrRedelivery) {
+                    KairosServiceRegistry.reportRestarting(
+                        KairosServiceId.AGENT_FGS,
+                        event = "onStartCommand(retry=$flags)"
+                    )
+                }
                 startForegroundCompat(isPaused = false, includeProjection = false)
+                KairosServiceRegistry.reportStarted(
+                    KairosServiceId.AGENT_FGS,
+                    event = intent?.action ?: "ACTION_START",
+                    operation = "Foreground voice controller started",
+                    isRestart = isRetryOrRedelivery
+                )
+                KairosServiceRegistry.reportMicrophoneSession(
+                    state = KairosSensorSessionState.ACTIVE,
+                    owner = "AgentForegroundService",
+                    detail = "Always-on voice foreground service active"
+                )
                 serviceScope.launch {
                     val settings = app.container.preferencesRepository.settings.first()
                     coordinator.startListeningInternal(settings)
@@ -135,6 +194,10 @@ class AgentForegroundService : Service() {
             launch {
                 while (isActive) {
                     delay(60_000L)
+                    KairosServiceRegistry.reportHeartbeat(
+                        KairosServiceId.AGENT_FGS,
+                        operation = if (liveStream.isLive.value) "Heartbeat (live view on)" else "Heartbeat (standby)"
+                    )
                     liveStream.stopIfIdle()
                 }
             }
@@ -156,6 +219,12 @@ class AgentForegroundService : Service() {
 
     override fun onDestroy() {
         _isServiceRunning.value = false
+        KairosServiceRegistry.reportStopped(KairosServiceId.AGENT_FGS, event = "onDestroy")
+        KairosServiceRegistry.reportMicrophoneSession(
+            state = KairosSensorSessionState.IDLE,
+            owner = "AgentForegroundService",
+            detail = "Service destroyed"
+        )
         mirrorJob?.cancel()
         statusWatchJob?.cancel()
         val app = application as? KairosApplication

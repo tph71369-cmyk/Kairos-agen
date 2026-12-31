@@ -95,6 +95,7 @@ object KairosRoutes {
     const val DAILY_PLANNER = "daily_planner"
     const val TIME_ARCHAEOLOGIST = "time_archaeologist"
     const val PRIVACY_SENTINEL = "privacy_sentinel"
+    const val SERVICE_DIAGNOSTICS = "service_diagnostics"
 }
 
 private data class NavDestination(
@@ -564,7 +565,14 @@ fun KairosApp(
                                     sentinel = app.container.privacySentinel,
                                     settings = settings,
                                     onBack = { navController.popBackStack() },
-                                    onOpenKairosSettings = { navigateTop(KairosRoutes.SETTINGS) }
+                                    onOpenKairosSettings = { navigateTop(KairosRoutes.SETTINGS) },
+                                    onOpenServiceDiagnostics = { navController.navigate(KairosRoutes.SERVICE_DIAGNOSTICS) }
+                                )
+                            }
+                            composable(KairosRoutes.SERVICE_DIAGNOSTICS) {
+                                ServiceDiagnosticsScreen(
+                                    onBack = { navController.popBackStack() },
+                                    onOpenPrivacySentinel = { navController.navigate(KairosRoutes.PRIVACY_SENTINEL) }
                                 )
                             }
                             composable(KairosRoutes.ANALYTICS) {
@@ -576,7 +584,8 @@ fun KairosApp(
                                     onOpenAgentView = { navController.navigate(KairosRoutes.AGENT_VIEW) },
                                     onOpenLogs = { viewModel.setDebugSheetVisible(true) },
                                     onOpenTimeArchaeologist = { navController.navigate(KairosRoutes.TIME_ARCHAEOLOGIST) },
-                                    onOpenPrivacySentinel = { navController.navigate(KairosRoutes.PRIVACY_SENTINEL) }
+                                    onOpenPrivacySentinel = { navController.navigate(KairosRoutes.PRIVACY_SENTINEL) },
+                                    onOpenServiceDiagnostics = { navController.navigate(KairosRoutes.SERVICE_DIAGNOSTICS) }
                                 )
                             }
                             composable(KairosRoutes.AGENT_VIEW) {

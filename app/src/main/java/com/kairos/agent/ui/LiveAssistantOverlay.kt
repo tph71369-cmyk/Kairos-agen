@@ -40,6 +40,8 @@ import com.example.MainActivity
 import com.example.R
 import com.kairos.agent.KairosApplication
 import com.kairos.agent.core.DebugLog
+import com.kairos.agent.core.KairosServiceId
+import com.kairos.agent.core.KairosServiceRegistry
 import com.kairos.agent.device.DeviceIntents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -66,6 +68,7 @@ class LiveAssistantOverlayService : Service() {
     override fun onCreate() {
         super.onCreate()
         _isServiceRunning.value = true
+        KairosServiceRegistry.reportCreated(KairosServiceId.OVERLAY, event = "onCreate")
         ensureChannel()
     }
 
@@ -73,6 +76,7 @@ class LiveAssistantOverlayService : Service() {
         when (intent?.action) {
             ACTION_STOP -> {
                 _isServiceRunning.value = false
+                KairosServiceRegistry.reportStopped(KairosServiceId.OVERLAY, event = "ACTION_STOP")
                 overlay?.hide()
                 overlay = null
                 isOverlayShown = false
@@ -83,12 +87,27 @@ class LiveAssistantOverlayService : Service() {
             }
             ACTION_TOGGLE_EXPAND -> {
                 startForegroundCompat()
-                ensureOverlayShown()?.toggleExpanded()
+                val shown = ensureOverlayShown()
+                if (shown != null) {
+                    shown.toggleExpanded()
+                    KairosServiceRegistry.reportStarted(
+                        KairosServiceId.OVERLAY,
+                        event = "ACTION_TOGGLE_EXPAND",
+                        operation = "Overlay toggled"
+                    )
+                }
                 return START_STICKY
             }
             else -> {
                 startForegroundCompat()
-                ensureOverlayShown()
+                val shown = ensureOverlayShown()
+                if (shown != null) {
+                    KairosServiceRegistry.reportStarted(
+                        KairosServiceId.OVERLAY,
+                        event = intent?.action ?: "ACTION_START",
+                        operation = "Floating overlay displayed"
+                    )
+                }
                 return START_STICKY
             }
         }
@@ -96,6 +115,11 @@ class LiveAssistantOverlayService : Service() {
 
     private fun ensureOverlayShown(): LiveAssistantOverlay? {
         if (!Settings.canDrawOverlays(this)) {
+            KairosServiceRegistry.reportPermissionRequired(
+                KairosServiceId.OVERLAY,
+                reason = "SYSTEM_ALERT_WINDOW not granted",
+                event = "ensureOverlayShown"
+            )
             DebugLog.warn("LiveOverlay", "SYSTEM_ALERT_WINDOW not granted; stopping overlay service")
             stopSelf()
             return null
@@ -217,6 +241,7 @@ class LiveAssistantOverlayService : Service() {
 
     override fun onDestroy() {
         _isServiceRunning.value = false
+        KairosServiceRegistry.reportStopped(KairosServiceId.OVERLAY, event = "onDestroy")
         externalStatusListener = null
         cameraStatusListener = null
         gestureDebugListener = null

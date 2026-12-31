@@ -74,6 +74,7 @@ fun AnalyticsScreen(
     onOpenLogs: () -> Unit,
     onOpenTimeArchaeologist: () -> Unit = {},
     onOpenPrivacySentinel: () -> Unit = {},
+    onOpenServiceDiagnostics: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -231,6 +232,15 @@ fun AnalyticsScreen(
                         onClick = onOpenPrivacySentinel,
                         trailing = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = AetherTextMuted) },
                         modifier = Modifier.testTag("analytics_open_privacy_sentinel")
+                    )
+                    AetherStatusStrip(
+                        title = "Service Diagnostics",
+                        subtitle = "Lifecycle registry, heartbeats & Kairos sensor sessions",
+                        icon = Icons.Outlined.MonitorHeart,
+                        iconTint = AetherAccentBright,
+                        onClick = onOpenServiceDiagnostics,
+                        trailing = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = AetherTextMuted) },
+                        modifier = Modifier.testTag("analytics_open_service_diagnostics")
                     )
                     AetherStatusStrip(
                         title = "App Blocking",

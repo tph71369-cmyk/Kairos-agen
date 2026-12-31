@@ -4,6 +4,8 @@ import android.app.Notification
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.kairos.agent.core.DebugLog
+import com.kairos.agent.core.KairosServiceId
+import com.kairos.agent.core.KairosServiceRegistry
 import com.kairos.agent.media.MediaSessionObserver
 import com.kairos.agent.skills.NotificationTriageEngine
 import com.kairos.agent.skills.StudyMode
@@ -28,9 +30,16 @@ data class CapturedNotification(
  */
 class NotificationHub : NotificationListenerService() {
 
+    @Volatile private var lastHeartbeatReportMs = 0L
+
     override fun onListenerConnected() {
         super.onListenerConnected()
         _isConnected.value = true
+        KairosServiceRegistry.reportStarted(
+            KairosServiceId.NOTIFICATION_HUB,
+            event = "onListenerConnected",
+            operation = "Notification listener bound"
+        )
         DebugLog.info("NotifHub", "NotificationHub connected")
         NotificationTriageEngine.load(applicationContext)
         MediaSessionObserver.start(this)
@@ -46,15 +55,26 @@ class NotificationHub : NotificationListenerService() {
     override fun onListenerDisconnected() {
         MediaSessionObserver.stop()
         _isConnected.value = false
+        KairosServiceRegistry.reportStopped(KairosServiceId.NOTIFICATION_HUB, event = "onListenerDisconnected")
         super.onListenerDisconnected()
     }
 
     override fun onDestroy() {
         MediaSessionObserver.stop()
+        _isConnected.value = false
+        KairosServiceRegistry.reportStopped(KairosServiceId.NOTIFICATION_HUB, event = "onDestroy")
         super.onDestroy()
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        val now = System.currentTimeMillis()
+        if (now - lastHeartbeatReportMs >= 15_000L) {
+            lastHeartbeatReportMs = now
+            KairosServiceRegistry.reportHeartbeat(
+                KairosServiceId.NOTIFICATION_HUB,
+                operation = "Processed notification event"
+            )
+        }
         val captured = sbn?.let { toCaptured(it) } ?: return
         val inFocus = StudySessionManager.state.value.mode == StudyMode.FOCUS && !StudySessionManager.state.value.isPaused
         val deferred = NotificationTriageEngine.shouldDefer(

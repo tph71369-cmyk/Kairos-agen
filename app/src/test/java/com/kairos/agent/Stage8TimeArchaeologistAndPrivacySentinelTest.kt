@@ -271,7 +271,7 @@ class Stage8TimeArchaeologistAndPrivacySentinelTest {
         // Signal source transparency
         assertTrue(snap.activitySignals.any { it.source == PrivacySignalSource.ANDROID_SYSTEM })
         assertTrue(snap.activitySignals.any { it.source == PrivacySignalSource.KAIROS_RUNTIME })
-        assertTrue(snap.activitySignals.any { it.source == PrivacySignalSource.UNAVAILABLE_FROM_OS })
+        assertTrue(snap.activitySignals.any { it.source == PrivacySignalSource.OS_RESTRICTED })
 
         // API key value must NEVER appear anywhere in snapshot text
         val serialized = buildString {

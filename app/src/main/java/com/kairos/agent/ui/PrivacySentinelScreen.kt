@@ -53,6 +53,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.kairos.agent.core.KairosServiceRegistry
 import com.kairos.agent.core.KairosSettings
 import com.kairos.agent.device.AgentAccessibilityService
 import com.kairos.agent.device.NotificationHub
@@ -89,6 +90,7 @@ fun PrivacySentinelScreen(
     settings: KairosSettings,
     onBack: () -> Unit,
     onOpenKairosSettings: () -> Unit,
+    onOpenServiceDiagnostics: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -100,6 +102,8 @@ fun PrivacySentinelScreen(
     val agentLive by AgentForegroundService.isServiceRunning.collectAsStateWithLifecycle()
     val overlayLive by LiveAssistantOverlayService.isServiceRunning.collectAsStateWithLifecycle()
     val vpnState by StudyDnsFirewallService.state.collectAsStateWithLifecycle()
+    val registryEntries by KairosServiceRegistry.entries.collectAsStateWithLifecycle()
+    val sensorStatus by KairosServiceRegistry.sensorStatus.collectAsStateWithLifecycle()
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var refreshTick by remember { mutableIntStateOf(0) }
@@ -127,7 +131,9 @@ fun PrivacySentinelScreen(
         notifLive,
         agentLive,
         overlayLive,
-        vpnState.active
+        vpnState.active,
+        registryEntries,
+        sensorStatus
     ) {
         sentinel.inspect(settings)
     }
@@ -137,12 +143,8 @@ fun PrivacySentinelScreen(
             onOpenKairosSettings()
             return
         }
-        val opened = PrivacySentinel.openSettingsDestination(context, destination)
-        statusBanner = if (opened) {
-            "Opened ${destination.label}. Changes refresh automatically when you return."
-        } else {
-            "Could not open ${destination.label} on this device."
-        }
+        val result = PrivacySentinel.openSettingsDestinationWithReport(context, destination)
+        statusBanner = result.message
     }
 
     Box(
@@ -268,7 +270,10 @@ fun PrivacySentinelScreen(
                         }
 
                         items(snapshot.activitySignals, key = { it.id }) { signal ->
-                            PrivacySignalCard(signal = signal)
+                            PrivacySignalCard(
+                                signal = signal,
+                                onAction = signal.actionDestination?.let { dest -> { openDestination(dest) } }
+                            )
                         }
 
                         item(key = "ps_shortcuts_header") {
@@ -350,10 +355,19 @@ fun PrivacySentinelScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Icon(Icons.Outlined.Security, contentDescription = null, tint = AetherAccentBright, modifier = Modifier.size(18.dp))
                                     Text(
-                                        text = "States reflect live bindings and runtime flags — never manifest registration alone.",
+                                        text = "States reflect explicit lifecycle callbacks in KairosServiceRegistry and live bindings — never manifest registration alone.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = AetherTextSecondary
                                     )
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                OutlinedButton(
+                                    onClick = onOpenServiceDiagnostics,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("sentinel_open_service_diagnostics_btn")
+                                ) {
+                                    Text("Open Full Service Diagnostics")
                                 }
                             }
                         }
@@ -398,11 +412,14 @@ private fun SentinelMetric(value: String, label: String, color: Color, modifier:
 }
 
 @Composable
-private fun PrivacySignalCard(signal: PrivacyActivityItem) {
+private fun PrivacySignalCard(
+    signal: PrivacyActivityItem,
+    onAction: (() -> Unit)? = null
+) {
     val sourceColor = when (signal.source) {
         PrivacySignalSource.ANDROID_SYSTEM -> AetherSuccess
         PrivacySignalSource.KAIROS_RUNTIME -> AetherAccentBright
-        PrivacySignalSource.UNAVAILABLE_FROM_OS -> AetherTextMuted
+        PrivacySignalSource.OS_RESTRICTED -> AetherWarning
     }
     AetherSurfaceCard(contentPadding = 14.dp) {
         Row(
@@ -422,10 +439,27 @@ private fun PrivacySignalCard(signal: PrivacyActivityItem) {
         Text(
             text = signal.value,
             style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = if (signal.isActiveNow) AetherSuccess else AetherTextSecondary
+            color = when {
+                signal.source == PrivacySignalSource.OS_RESTRICTED -> AetherWarning
+                signal.isActiveNow -> AetherSuccess
+                else -> AetherTextSecondary
+            }
         )
         Spacer(modifier = Modifier.height(2.dp))
         Text(signal.detail, style = MaterialTheme.typography.bodySmall, color = AetherTextMuted)
+        if (onAction != null && !signal.actionLabel.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = onAction,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("sentinel_signal_action_${signal.id}")
+            ) {
+                Icon(Icons.AutoMirrored.Outlined.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.size(6.dp))
+                Text(signal.actionLabel)
+            }
+        }
     }
 }
 
@@ -497,6 +531,23 @@ private fun ServiceAuditCard(
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(item.statusDetail, style = MaterialTheme.typography.bodySmall, color = AetherTextSecondary)
+        Text(
+            text = "Registry: ${item.lifecycleState.label} · Event: ${item.lastLifecycleEvent} · Restarts: ${item.restartCount}",
+            style = MaterialTheme.typography.labelSmall,
+            color = AetherTextMuted
+        )
+        Text(
+            text = "Last success: ${item.lastSuccessfulOperation}",
+            style = MaterialTheme.typography.labelSmall,
+            color = AetherTextMuted
+        )
+        if (!item.failureReason.isNullOrBlank()) {
+            Text(
+                text = "Failure: ${item.failureReason}",
+                style = MaterialTheme.typography.labelSmall,
+                color = AetherError
+            )
+        }
         Text("Features: ${item.dependentFeatures}", style = MaterialTheme.typography.bodySmall, color = AetherTextMuted)
         if (onOpenSettings != null) {
             Spacer(modifier = Modifier.height(8.dp))

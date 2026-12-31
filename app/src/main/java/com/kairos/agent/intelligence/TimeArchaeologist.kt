@@ -10,6 +10,9 @@ import com.kairos.agent.skills.LockdownPolicyEngine
 import com.kairos.agent.tasks.StudySessionRecord
 import com.kairos.agent.tasks.TaskDbHelper
 import com.kairos.agent.tasks.TaskRepository
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -42,6 +45,31 @@ enum class UsageCategoryEstimate(val label: String) {
     DISTRACTION_ESTIMATE("Distraction (est.)"),
     NEUTRAL_ESTIMATE("Neutral (est.)")
 }
+
+enum class UsageStatsQueryStatus(val label: String) {
+    NOT_CHECKED("Not queried yet"),
+    AVAILABLE("Records returned"),
+    PERMISSION_DENIED("Access denied"),
+    EMPTY_HISTORY("Empty history"),
+    SERVICE_UNAVAILABLE("Service unavailable"),
+    QUERY_NULL("Null OS response"),
+    QUERY_FAILED("Query failed")
+}
+
+data class UsageStatsDiagnosticSnapshot(
+    val lastQueryAttemptMs: Long = 0L,
+    val lastSuccessfulQueryMs: Long = 0L,
+    val usageAccessGranted: Boolean = false,
+    val queryStatus: UsageStatsQueryStatus = UsageStatsQueryStatus.NOT_CHECKED,
+    val rawEventCount: Int = 0,
+    val dailyStatsCount: Int = 0,
+    val pairedSessionCount: Int = 0,
+    val eventsChronological: Boolean? = null,
+    val usedFallbackIntervalStats: Boolean = false,
+    val lastRangeLabel: String = "",
+    val dataAvailabilityNote: String = "No UsageStats query has run yet.",
+    val errorDetail: String? = null
+)
 
 data class RawAppEvent(
     val packageName: String,
@@ -156,6 +184,8 @@ data class TimeArchaeologistReport(
 class TimeArchaeologist(private val context: Context? = null) {
 
     private val iconCache = ConcurrentHashMap<String, Drawable?>()
+    private val _lastDiagnostic = MutableStateFlow(UsageStatsDiagnosticSnapshot())
+    val lastDiagnostic: StateFlow<UsageStatsDiagnosticSnapshot> = _lastDiagnostic.asStateFlow()
 
     fun isUsageAccessGranted(): Boolean {
         val ctx = context ?: return false
@@ -203,11 +233,25 @@ class TimeArchaeologist(private val context: Context? = null) {
         var previousTotalMs: Long? = null
 
         if (granted) {
-            val usageSessions = queryUsageStatsSessions(ctx, range, nowMs)
-            collectedSessions.addAll(usageSessions)
-            val prevSessions = queryUsageStatsSessions(ctx, prevRange, nowMs)
-            previousTotalMs = prevSessions.sumOf { it.durationMs }
+            val queryOutcome = queryUsageStatsWithDiagnostics(ctx, range, nowMs)
+            _lastDiagnostic.value = queryOutcome.diagnostic.copy(
+                lastSuccessfulQueryMs = if (
+                    queryOutcome.diagnostic.queryStatus == UsageStatsQueryStatus.AVAILABLE ||
+                    queryOutcome.diagnostic.queryStatus == UsageStatsQueryStatus.EMPTY_HISTORY
+                ) nowMs else _lastDiagnostic.value.lastSuccessfulQueryMs
+            )
+            collectedSessions.addAll(queryOutcome.sessions)
+            val prevOutcome = queryUsageStatsWithDiagnostics(ctx, prevRange, nowMs)
+            previousTotalMs = prevOutcome.sessions.sumOf { it.durationMs }
         } else {
+            _lastDiagnostic.value = UsageStatsDiagnosticSnapshot(
+                lastQueryAttemptMs = nowMs,
+                lastSuccessfulQueryMs = _lastDiagnostic.value.lastSuccessfulQueryMs,
+                usageAccessGranted = false,
+                queryStatus = UsageStatsQueryStatus.PERMISSION_DENIED,
+                lastRangeLabel = range.label,
+                dataAvailabilityNote = "PACKAGE_USAGE_STATS is not granted. Showing only Kairos-local Study and Distraction Monitor records."
+            )
             // Strictly local fallback from existing Kairos data — never invents system app usage.
             val distSnap = runCatching {
                 DistractionMonitor.refreshNow(ctx)
@@ -275,49 +319,108 @@ class TimeArchaeologist(private val context: Context? = null) {
         return icon
     }
 
-    private fun queryUsageStatsSessions(
+    private data class UsageQueryOutcome(
+        val sessions: List<AppUsageSession>,
+        val diagnostic: UsageStatsDiagnosticSnapshot
+    )
+
+    private fun queryUsageStatsWithDiagnostics(
         ctx: Context,
         range: TimeRange,
         nowMs: Long
-    ): List<AppUsageSession> {
-        val usm = ctx.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return emptyList()
+    ): UsageQueryOutcome {
+        val usm = ctx.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+            ?: return UsageQueryOutcome(
+                sessions = emptyList(),
+                diagnostic = UsageStatsDiagnosticSnapshot(
+                    lastQueryAttemptMs = nowMs,
+                    usageAccessGranted = true,
+                    queryStatus = UsageStatsQueryStatus.SERVICE_UNAVAILABLE,
+                    lastRangeLabel = range.label,
+                    dataAvailabilityNote = "Android UsageStatsManager system service is unavailable on this device."
+                )
+            )
+
         val effectiveEnd = minOf(range.endMs, nowMs).coerceAtLeast(range.startMs)
         val rawEvents = mutableListOf<RawAppEvent>()
+        var eventsCallWasNull = false
+        var queryError: String? = null
 
-        val events = runCatching { usm.queryEvents(range.startMs, effectiveEnd) }.getOrNull()
-        if (events != null) {
-            val ev = UsageEvents.Event()
-            while (events.hasNextEvent()) {
-                events.getNextEvent(ev)
-                val pkg = ev.packageName.orEmpty().trim()
-                if (pkg.isEmpty() || pkg in IGNORED_NOISE_PACKAGES) continue
-                when (ev.eventType) {
-                    UsageEvents.Event.ACTIVITY_RESUMED -> rawEvents += RawAppEvent(
-                        packageName = pkg,
-                        timestampMs = ev.timeStamp,
-                        isForeground = true,
-                        appLabel = resolveAppLabel(ctx, pkg)
-                    )
-                    UsageEvents.Event.ACTIVITY_PAUSED,
-                    UsageEvents.Event.ACTIVITY_STOPPED -> rawEvents += RawAppEvent(
-                        packageName = pkg,
-                        timestampMs = ev.timeStamp,
-                        isForeground = false,
-                        appLabel = resolveAppLabel(ctx, pkg)
-                    )
+        val events = try {
+            usm.queryEvents(range.startMs, effectiveEnd)
+        } catch (t: Throwable) {
+            queryError = "${t::class.simpleName}: ${t.message ?: "queryEvents failed"}"
+            null
+        }
+
+        if (events == null) {
+            eventsCallWasNull = true
+        } else {
+            try {
+                val ev = UsageEvents.Event()
+                while (events.hasNextEvent()) {
+                    events.getNextEvent(ev)
+                    val pkg = ev.packageName.orEmpty().trim()
+                    if (pkg.isEmpty() || pkg in IGNORED_NOISE_PACKAGES) continue
+                    when (ev.eventType) {
+                        UsageEvents.Event.ACTIVITY_RESUMED -> rawEvents += RawAppEvent(
+                            packageName = pkg,
+                            timestampMs = ev.timeStamp,
+                            isForeground = true,
+                            appLabel = resolveAppLabel(ctx, pkg)
+                        )
+                        UsageEvents.Event.ACTIVITY_PAUSED,
+                        UsageEvents.Event.ACTIVITY_STOPPED -> rawEvents += RawAppEvent(
+                            packageName = pkg,
+                            timestampMs = ev.timeStamp,
+                            isForeground = false,
+                            appLabel = resolveAppLabel(ctx, pkg)
+                        )
+                    }
                 }
+            } catch (t: Throwable) {
+                queryError = "${t::class.simpleName}: ${t.message ?: "reading UsageEvents failed"}"
             }
         }
 
+        val chronological = if (rawEvents.isEmpty()) null else areEventsChronological(rawEvents)
         val paired = pairEventsIntoSessions(rawEvents, range, effectiveEnd)
-        if (paired.isNotEmpty()) return paired
+        if (paired.isNotEmpty()) {
+            return UsageQueryOutcome(
+                sessions = paired,
+                diagnostic = UsageStatsDiagnosticSnapshot(
+                    lastQueryAttemptMs = nowMs,
+                    lastSuccessfulQueryMs = nowMs,
+                    usageAccessGranted = true,
+                    queryStatus = UsageStatsQueryStatus.AVAILABLE,
+                    rawEventCount = rawEvents.size,
+                    pairedSessionCount = paired.size,
+                    eventsChronological = chronological,
+                    usedFallbackIntervalStats = false,
+                    lastRangeLabel = range.label,
+                    dataAvailabilityNote = "Returned ${paired.size} session(s) from ${rawEvents.size} Android UsageEvents."
+                )
+            )
+        }
 
         // Fallback to daily aggregated UsageStats when OEM omits granular UsageEvents.
-        val stats = runCatching {
-            usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, range.startMs, effectiveEnd)
-        }.getOrNull().orEmpty()
+        var statsCallWasNull = false
+        val stats = try {
+            val res = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, range.startMs, effectiveEnd)
+            if (res == null) {
+                statsCallWasNull = true
+                emptyList()
+            } else {
+                res
+            }
+        } catch (t: Throwable) {
+            if (queryError == null) {
+                queryError = "${t::class.simpleName}: ${t.message ?: "queryUsageStats failed"}"
+            }
+            emptyList()
+        }
 
-        return stats
+        val fallbackSessions = stats
             .filter { it.totalTimeInForeground >= MIN_SESSION_DURATION_MS && it.packageName !in IGNORED_NOISE_PACKAGES }
             .filter { it.lastTimeUsed >= range.startMs }
             .map { stat ->
@@ -335,6 +438,40 @@ class TimeArchaeologist(private val context: Context? = null) {
                     source = TimeDataSource.USAGE_STATS
                 )
             }
+
+        val status = when {
+            fallbackSessions.isNotEmpty() -> UsageStatsQueryStatus.AVAILABLE
+            queryError != null -> UsageStatsQueryStatus.QUERY_FAILED
+            eventsCallWasNull && statsCallWasNull -> UsageStatsQueryStatus.QUERY_NULL
+            else -> UsageStatsQueryStatus.EMPTY_HISTORY
+        }
+        val note = when (status) {
+            UsageStatsQueryStatus.AVAILABLE ->
+                "Returned ${fallbackSessions.size} record(s) from daily UsageStats fallback (granular events empty)."
+            UsageStatsQueryStatus.QUERY_FAILED ->
+                "UsageStatsManager query failed: ${queryError.orEmpty()}"
+            UsageStatsQueryStatus.QUERY_NULL ->
+                "UsageStatsManager returned null for both UsageEvents and daily UsageStats."
+            else ->
+                "Usage Access is granted, but Android returned no app usage records for ${range.label}."
+        }
+        return UsageQueryOutcome(
+            sessions = fallbackSessions,
+            diagnostic = UsageStatsDiagnosticSnapshot(
+                lastQueryAttemptMs = nowMs,
+                lastSuccessfulQueryMs = if (status == UsageStatsQueryStatus.AVAILABLE || status == UsageStatsQueryStatus.EMPTY_HISTORY) nowMs else 0L,
+                usageAccessGranted = true,
+                queryStatus = status,
+                rawEventCount = rawEvents.size,
+                dailyStatsCount = stats.size,
+                pairedSessionCount = fallbackSessions.size,
+                eventsChronological = chronological,
+                usedFallbackIntervalStats = fallbackSessions.isNotEmpty(),
+                lastRangeLabel = range.label,
+                dataAvailabilityNote = note,
+                errorDetail = queryError
+            )
+        )
     }
 
     private fun resolveAppLabel(ctx: Context, packageName: String): String = runCatching {
@@ -424,6 +561,14 @@ class TimeArchaeologist(private val context: Context? = null) {
                     )
                 }
             }
+        }
+
+        fun areEventsChronological(events: List<RawAppEvent>): Boolean {
+            if (events.size < 2) return true
+            for (i in 1 until events.size) {
+                if (events[i].timestampMs < events[i - 1].timestampMs) return false
+            }
+            return true
         }
 
         fun pairEventsIntoSessions(

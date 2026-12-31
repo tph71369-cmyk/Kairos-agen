@@ -5,6 +5,8 @@ import android.content.Intent
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import com.kairos.agent.core.DebugLog
+import com.kairos.agent.core.KairosServiceId
+import com.kairos.agent.core.KairosServiceRegistry
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -181,16 +183,35 @@ class StudyDnsFirewallService : VpnService() {
         }
     )
 
+    @Volatile private var lastHeartbeatReportMs = 0L
+
+    override fun onCreate() {
+        super.onCreate()
+        KairosServiceRegistry.reportCreated(KairosServiceId.DNS_FIREWALL, event = "onCreate")
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
                 stopFirewall()
+                KairosServiceRegistry.reportStopped(KairosServiceId.DNS_FIREWALL, event = "ACTION_STOP")
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_RELOAD -> {
                 reloadPolicyFromDisk(this)
-                if (!running.get()) startFirewall()
+                if (!running.get()) {
+                    KairosServiceRegistry.reportRestarting(
+                        KairosServiceId.DNS_FIREWALL,
+                        event = "ACTION_RELOAD"
+                    )
+                    startFirewall()
+                } else {
+                    KairosServiceRegistry.reportOperationSuccess(
+                        KairosServiceId.DNS_FIREWALL,
+                        operation = "Firewall policy reloaded"
+                    )
+                }
                 return START_STICKY
             }
             else -> {
@@ -204,6 +225,11 @@ class StudyDnsFirewallService : VpnService() {
     override fun onRevoke() {
         DebugLog.warn("StudyFirewall", "VPN permission revoked by system")
         _state.value = _state.value.copy(active = false, lastError = "VPN permission revoked by system")
+        KairosServiceRegistry.reportPermissionRequired(
+            KairosServiceId.DNS_FIREWALL,
+            reason = "VPN permission revoked by system",
+            event = "onRevoke"
+        )
         stopFirewall()
         super.onRevoke()
     }
@@ -229,17 +255,34 @@ class StudyDnsFirewallService : VpnService() {
         }.onFailure { err ->
             DebugLog.error("StudyFirewall", "VPN establish failed: ${err.message}")
             _state.value = _state.value.copy(active = false, lastError = err.message ?: "VPN establish failed")
+            KairosServiceRegistry.reportFailure(
+                KairosServiceId.DNS_FIREWALL,
+                reason = err.message ?: "VPN establish failed",
+                event = "Builder.establish",
+                keepCurrentState = false
+            )
         }.getOrNull()
 
         if (pfd == null) {
             running.set(false)
-            _state.value = _state.value.copy(active = false, lastError = _state.value.lastError.ifBlank { "VPN interface unavailable (check permission)" })
+            val errMsg = _state.value.lastError.ifBlank { "VPN interface unavailable (check permission)" }
+            _state.value = _state.value.copy(active = false, lastError = errMsg)
+            KairosServiceRegistry.reportPermissionRequired(
+                KairosServiceId.DNS_FIREWALL,
+                reason = errMsg,
+                event = "Builder.establish(null)"
+            )
             stopSelf()
             return
         }
 
         vpnInterface = pfd
         _state.value = _state.value.copy(active = true, lastError = "")
+        KairosServiceRegistry.reportStarted(
+            KairosServiceId.DNS_FIREWALL,
+            event = "tunnel_established",
+            operation = "Local DNS VPN tunnel active"
+        )
         val pool = Executors.newFixedThreadPool(UPSTREAM_WORKERS) { r ->
             Thread(r, "KairosDnsUpstream").apply { isDaemon = true }
         }
@@ -253,6 +296,14 @@ class StudyDnsFirewallService : VpnService() {
                 while (running.get() && !Thread.currentThread().isInterrupted) {
                     val len = input.read(buf)
                     if (len <= 0) continue
+                    val now = System.currentTimeMillis()
+                    if (now - lastHeartbeatReportMs >= 15_000L) {
+                        lastHeartbeatReportMs = now
+                        KairosServiceRegistry.reportHeartbeat(
+                            KairosServiceId.DNS_FIREWALL,
+                            operation = "DNS tunnel active (blocked=${blockedCounter.get()}, fwd=${forwardedCounter.get()})"
+                        )
+                    }
                     val version = (buf[0].toInt() shr 4) and 0x0F
                     when (version) {
                         4 -> handleIpv4Packet(buf.copyOf(len), output, pool)
@@ -264,6 +315,7 @@ class StudyDnsFirewallService : VpnService() {
             } finally {
                 running.set(false)
                 _state.value = _state.value.copy(active = false)
+                KairosServiceRegistry.reportStopped(KairosServiceId.DNS_FIREWALL, event = "tunnel_closed")
             }
         }.apply {
             isDaemon = true
@@ -504,6 +556,7 @@ class StudyDnsFirewallService : VpnService() {
 
     override fun onDestroy() {
         stopFirewall()
+        KairosServiceRegistry.reportStopped(KairosServiceId.DNS_FIREWALL, event = "onDestroy")
         super.onDestroy()
     }
 
