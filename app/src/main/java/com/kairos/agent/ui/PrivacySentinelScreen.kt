@@ -59,6 +59,8 @@ import com.kairos.agent.device.AgentAccessibilityService
 import com.kairos.agent.device.NotificationHub
 import com.kairos.agent.intelligence.PermissionAuditItem
 import com.kairos.agent.intelligence.PermissionCategory
+import com.kairos.agent.intelligence.PermissionChangeEvent
+import com.kairos.agent.intelligence.PermissionDriftTracker
 import com.kairos.agent.intelligence.PermissionState
 import com.kairos.agent.intelligence.PrivacyActivityItem
 import com.kairos.agent.intelligence.PrivacyDisclosureSection
@@ -69,6 +71,9 @@ import com.kairos.agent.intelligence.ServiceState
 import com.kairos.agent.intelligence.SettingsDestination
 import com.kairos.agent.service.AgentForegroundService
 import com.kairos.agent.skills.StudyDnsFirewallService
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.kairos.agent.ui.components.AetherSurfaceCard
 import com.kairos.agent.ui.components.ToolTag
 import com.kairos.agent.ui.theme.AetherAccent
@@ -81,7 +86,7 @@ import com.kairos.agent.ui.theme.AetherTextPrimary
 import com.kairos.agent.ui.theme.AetherTextSecondary
 import com.kairos.agent.ui.theme.AetherWarning
 
-private val SentinelTabs = listOf("Overview", "Permissions", "Services", "Privacy Info")
+private val SentinelTabs = listOf("Overview", "Permissions", "Services", "History", "Privacy")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -120,6 +125,9 @@ fun PrivacySentinelScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val driftEvents by PermissionDriftTracker.events.collectAsStateWithLifecycle()
+    val driftLastCheckedMs by PermissionDriftTracker.lastCheckedMs.collectAsStateWithLifecycle()
+
     val snapshot = remember(
         refreshTick,
         settings.localOnlyMode,
@@ -136,6 +144,18 @@ fun PrivacySentinelScreen(
         sensorStatus
     ) {
         sentinel.inspect(settings)
+    }
+
+    androidx.compose.runtime.LaunchedEffect(snapshot) {
+        val report = PermissionDriftTracker.recordSnapshot(context, snapshot)
+        if (report.newChanges.isNotEmpty()) {
+            val unusualCount = report.newChanges.count { it.unusual }
+            statusBanner = if (unusualCount > 0) {
+                "Detected ${report.newChanges.size} change(s), including $unusualCount sensitive/unusual change(s). Review the History tab."
+            } else {
+                "Recorded ${report.newChanges.size} permission/service state change(s)."
+            }
+        }
     }
 
     fun openDestination(destination: SettingsDestination) {
@@ -261,6 +281,41 @@ fun PrivacySentinelScreen(
                             }
                         }
 
+                        item(key = "ps_drift_summary") {
+                            val unusualCount = driftEvents.count { it.unusual }
+                            AetherSurfaceCard(
+                                highlighted = unusualCount > 0,
+                                contentPadding = 14.dp,
+                                onClick = { selectedTab = 3 }
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Permission Drift Monitor",
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = AetherTextPrimary
+                                    )
+                                    ToolTag(
+                                        text = if (unusualCount > 0) "$unusualCount SENSITIVE" else "${driftEvents.size} LOGGED",
+                                        accent = if (unusualCount > 0) AetherWarning else AetherSuccess
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = if (driftEvents.isEmpty()) {
+                                        "Baseline captured. No unexpected permission or Local-Only Mode changes recorded yet."
+                                    } else {
+                                        "Latest: ${driftEvents.first().targetName} (${driftEvents.first().previousState} → ${driftEvents.first().currentState}). Tap to review."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = AetherTextSecondary
+                                )
+                            }
+                        }
+
                         item(key = "ps_signals_header") {
                             Text(
                                 text = "Privacy Activity Signals",
@@ -380,6 +435,60 @@ fun PrivacySentinelScreen(
                     }
 
                     3 -> {
+                        item(key = "ps_drift_header_card") {
+                            val checkedLabel = if (driftLastCheckedMs > 0L) {
+                                SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date(driftLastCheckedMs))
+                            } else "Not checked yet"
+                            AetherSurfaceCard(contentPadding = 14.dp) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Permission & Setting Change History",
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = AetherTextPrimary
+                                        )
+                                        Text(
+                                            text = "Last checked: $checkedLabel · ${driftEvents.size} recorded change(s)",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = AetherTextMuted
+                                        )
+                                    }
+                                    if (driftEvents.isNotEmpty()) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                PermissionDriftTracker.clearHistory(context)
+                                                statusBanner = "Permission change history cleared."
+                                            },
+                                            modifier = Modifier.heightIn(min = 48.dp).testTag("sentinel_clear_history_btn")
+                                        ) {
+                                            Text("Clear")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (driftEvents.isEmpty()) {
+                            item(key = "ps_drift_empty") {
+                                AetherSurfaceCard(contentPadding = 14.dp) {
+                                    Text(
+                                        text = "No permission, special-access, or Local-Only Mode changes detected since baseline. Kairos never revokes permissions silently.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = AetherTextSecondary
+                                    )
+                                }
+                            }
+                        } else {
+                            items(driftEvents, key = { "drift_${it.id}" }) { ev ->
+                                DriftEventCard(ev)
+                            }
+                        }
+                    }
+
+                    4 -> {
                         items(snapshot.disclosures, key = { "disc_${it.title}" }) { section ->
                             DisclosureCard(section = section)
                         }
@@ -586,5 +695,41 @@ private fun DisclosureCard(section: PrivacyDisclosureSection) {
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(section.body, style = MaterialTheme.typography.bodySmall, color = AetherTextSecondary)
+    }
+}
+
+@Composable
+private fun DriftEventCard(event: PermissionChangeEvent) {
+    val accent = if (event.unusual) AetherWarning else AetherAccent
+    val timeLabel = remember(event.detectedAtMs) {
+        if (event.detectedAtMs > 0L) {
+            SimpleDateFormat("MMM d, HH:mm:ss", Locale.getDefault()).format(Date(event.detectedAtMs))
+        } else "Unknown time"
+    }
+    AetherSurfaceCard(highlighted = event.unusual, contentPadding = 14.dp) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = event.targetName,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = AetherTextPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            ToolTag(
+                text = if (event.unusual) "SENSITIVE · ${event.kind.label.uppercase()}" else event.kind.label.uppercase(),
+                accent = accent
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "${event.previousState} → ${event.currentState} · $timeLabel",
+            style = MaterialTheme.typography.labelSmall,
+            color = AetherAccentBright
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(event.reason, style = MaterialTheme.typography.bodySmall, color = AetherTextSecondary)
     }
 }

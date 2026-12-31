@@ -17,6 +17,46 @@ enum class PatternCategory(val label: String) {
     FOCUS_TRIGGER("Focus Trigger")
 }
 
+enum class ExplanationLength(val label: String, val promptDirective: String) {
+    CONCISE("Concise", "Prefer concise bullet answers."),
+    BALANCED("Balanced", "Use clear, moderately detailed explanations."),
+    DETAILED("Detailed", "Give thorough step-by-step explanations with examples.")
+}
+
+enum class TaskBreakdownStyle(val label: String, val promptDirective: String) {
+    MICRO_STEPS("Micro-steps", "Break tasks into small 5–10 minute steps."),
+    STANDARD("Standard", "Break tasks into clear sequential steps."),
+    HIGH_LEVEL("High-level", "Summarize tasks as high-level milestones.")
+}
+
+enum class ReminderTiming(val label: String, val promptDirective: String) {
+    EARLY("Early", "Surface reminders well ahead of deadlines."),
+    JUST_IN_TIME("Just-in-time", "Time reminders right before action is needed."),
+    MINIMAL("Minimal", "Keep reminders minimal and only for urgent items.")
+}
+
+enum class InterruptionFrequency(val label: String, val promptDirective: String) {
+    QUIET("Quiet", "Avoid proactive interruptions unless urgent."),
+    BALANCED("Balanced", "Allow occasional helpful nudges."),
+    PROACTIVE("Proactive", "Offer frequent progress check-ins and reminders.")
+}
+
+enum class StudySuggestionStyle(val label: String, val promptDirective: String) {
+    HINTS_FIRST("Hints first", "Guide with hints before giving full solutions."),
+    MIXED("Mixed", "Combine short hints with concise worked examples."),
+    DIRECT("Direct", "Show the direct solution and key takeaway immediately.")
+}
+
+data class PersonalisationProfile(
+    val learningEnabled: Boolean = true,
+    val explanationLength: ExplanationLength = ExplanationLength.BALANCED,
+    val taskBreakdownStyle: TaskBreakdownStyle = TaskBreakdownStyle.STANDARD,
+    val reminderTiming: ReminderTiming = ReminderTiming.JUST_IN_TIME,
+    val interruptionFrequency: InterruptionFrequency = InterruptionFrequency.BALANCED,
+    val studySuggestionStyle: StudySuggestionStyle = StudySuggestionStyle.HINTS_FIRST,
+    val updatedAtMs: Long = 0L
+)
+
 data class LearnedPattern(
     val id: String = UUID.randomUUID().toString(),
     val category: PatternCategory = PatternCategory.PREFERENCE,
@@ -40,14 +80,15 @@ data class CorrectionFeedback(
 )
 
 /**
- * Persistent Learning Engine storing observed user patterns, preferences, and
- * explicit corrections in its own dedicated SharedPreferences store
- * (`kairos_learning_engine`) without modifying any existing stores.
+ * Persistent Learning Engine storing observed user patterns, preferences, explicit
+ * corrections, and structured user-approved personalisation settings in its own
+ * dedicated SharedPreferences store (`kairos_learning_engine`).
  */
 object LearningEngineStore {
     const val PREFS_NAME = "kairos_learning_engine"
     private const val KEY_PATTERNS = "patterns_v1"
     private const val KEY_CORRECTIONS = "corrections_v1"
+    private const val KEY_PROFILE = "profile_v1"
     private const val MAX_PATTERNS = 120
     private const val MAX_CORRECTIONS = 80
 
@@ -57,6 +98,9 @@ object LearningEngineStore {
     private val _corrections = MutableStateFlow<List<CorrectionFeedback>>(emptyList())
     val corrections: StateFlow<List<CorrectionFeedback>> = _corrections.asStateFlow()
 
+    private val _profile = MutableStateFlow(PersonalisationProfile())
+    val profile: StateFlow<PersonalisationProfile> = _profile.asStateFlow()
+
     @Volatile
     private var loaded = false
 
@@ -65,6 +109,7 @@ object LearningEngineStore {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         _patterns.value = prefs.getString(KEY_PATTERNS, null)?.let { parsePatterns(it) }.orEmpty()
         _corrections.value = prefs.getString(KEY_CORRECTIONS, null)?.let { parseCorrections(it) }.orEmpty()
+        _profile.value = prefs.getString(KEY_PROFILE, null)?.let { parseProfile(it) } ?: PersonalisationProfile()
         loaded = true
     }
 
@@ -72,6 +117,29 @@ object LearningEngineStore {
         loaded = false
         _patterns.value = emptyList()
         _corrections.value = emptyList()
+        _profile.value = PersonalisationProfile()
+    }
+
+    fun updateProfile(
+        context: Context,
+        transform: (PersonalisationProfile) -> PersonalisationProfile
+    ): PersonalisationProfile {
+        load(context)
+        val updated = transform(_profile.value).copy(updatedAtMs = System.currentTimeMillis())
+        _profile.value = updated
+        persist(context)
+        return updated
+    }
+
+    fun setLearningEnabled(context: Context, enabled: Boolean): PersonalisationProfile =
+        updateProfile(context) { it.copy(learningEnabled = enabled) }
+
+    fun resetAll(context: Context) {
+        _patterns.value = emptyList()
+        _corrections.value = emptyList()
+        _profile.value = PersonalisationProfile(updatedAtMs = System.currentTimeMillis())
+        loaded = true
+        persist(context)
     }
 
     fun recordObservation(
@@ -206,11 +274,22 @@ object LearningEngineStore {
             .take(limit)
     }
 
-    fun buildPromptHints(context: Context, maxChars: Int = 420): String {
+    /**
+     * Builds concise prompt personalization guidance when learning is enabled.
+     * Returns empty string when disabled globally by the user.
+     */
+    fun buildPromptHints(context: Context, maxChars: Int = 620): String {
+        load(context)
+        val prof = _profile.value
+        if (!prof.learningEnabled) return ""
         val top = topRelevantPatterns(context, limit = 6)
-        if (top.isEmpty()) return ""
         return buildString {
             appendLine("LEARNED_PREFERENCES:")
+            appendLine("- Style: ${prof.explanationLength.promptDirective}")
+            appendLine("- Breakdown: ${prof.taskBreakdownStyle.promptDirective}")
+            appendLine("- Reminders: ${prof.reminderTiming.promptDirective}")
+            appendLine("- Check-ins: ${prof.interruptionFrequency.promptDirective}")
+            appendLine("- Study help: ${prof.studySuggestionStyle.promptDirective}")
             for (p in top) {
                 val line = "- [${p.category.label}] ${p.summary}"
                 if (length + line.length + 1 > maxChars) break
@@ -224,19 +303,21 @@ object LearningEngineStore {
         return JSONObject().apply {
             put("patterns", encodePatterns(_patterns.value))
             put("corrections", encodeCorrections(_corrections.value))
+            put("profile", encodeProfile(_profile.value))
         }
     }
 
     fun importJson(context: Context, obj: JSONObject) {
         _patterns.value = obj.optJSONArray("patterns")?.let { decodePatterns(it) }.orEmpty().take(MAX_PATTERNS)
         _corrections.value = obj.optJSONArray("corrections")?.let { decodeCorrections(it) }.orEmpty().take(MAX_CORRECTIONS)
+        _profile.value = obj.optJSONObject("profile")?.let { decodeProfile(it) } ?: PersonalisationProfile()
         loaded = true
         persist(context)
     }
 
     fun hasPersistedData(context: Context): Boolean {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.contains(KEY_PATTERNS) || prefs.contains(KEY_CORRECTIONS)
+        return prefs.contains(KEY_PATTERNS) || prefs.contains(KEY_CORRECTIONS) || prefs.contains(KEY_PROFILE)
     }
 
     private fun normalizeKey(category: PatternCategory, summary: String): String =
@@ -247,8 +328,32 @@ object LearningEngineStore {
         prefs.edit()
             .putString(KEY_PATTERNS, encodePatterns(_patterns.value).toString())
             .putString(KEY_CORRECTIONS, encodeCorrections(_corrections.value).toString())
+            .putString(KEY_PROFILE, encodeProfile(_profile.value).toString())
             .apply()
     }
+
+    private fun encodeProfile(p: PersonalisationProfile): JSONObject = JSONObject().apply {
+        put("learningEnabled", p.learningEnabled)
+        put("explanationLength", p.explanationLength.name)
+        put("taskBreakdownStyle", p.taskBreakdownStyle.name)
+        put("reminderTiming", p.reminderTiming.name)
+        put("interruptionFrequency", p.interruptionFrequency.name)
+        put("studySuggestionStyle", p.studySuggestionStyle.name)
+        put("updatedAtMs", p.updatedAtMs)
+    }
+
+    private fun decodeProfile(o: JSONObject): PersonalisationProfile = PersonalisationProfile(
+        learningEnabled = o.optBoolean("learningEnabled", true),
+        explanationLength = runCatching { ExplanationLength.valueOf(o.optString("explanationLength")) }.getOrDefault(ExplanationLength.BALANCED),
+        taskBreakdownStyle = runCatching { TaskBreakdownStyle.valueOf(o.optString("taskBreakdownStyle")) }.getOrDefault(TaskBreakdownStyle.STANDARD),
+        reminderTiming = runCatching { ReminderTiming.valueOf(o.optString("reminderTiming")) }.getOrDefault(ReminderTiming.JUST_IN_TIME),
+        interruptionFrequency = runCatching { InterruptionFrequency.valueOf(o.optString("interruptionFrequency")) }.getOrDefault(InterruptionFrequency.BALANCED),
+        studySuggestionStyle = runCatching { StudySuggestionStyle.valueOf(o.optString("studySuggestionStyle")) }.getOrDefault(StudySuggestionStyle.HINTS_FIRST),
+        updatedAtMs = o.optLong("updatedAtMs", 0L)
+    )
+
+    private fun parseProfile(raw: String): PersonalisationProfile? =
+        runCatching { decodeProfile(JSONObject(raw)) }.getOrNull()
 
     private fun encodePatterns(list: List<LearnedPattern>): JSONArray = JSONArray().apply {
         list.take(MAX_PATTERNS).forEach { p ->

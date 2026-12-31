@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -35,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Text
@@ -57,7 +59,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.kairos.agent.intelligence.DecisionEntry
 import com.kairos.agent.intelligence.DecisionJournalStore
+import com.kairos.agent.intelligence.DecisionOutcomeMatch
 import com.kairos.agent.intelligence.DecisionStatus
+import com.kairos.agent.intelligence.ExplanationLength
+import com.kairos.agent.intelligence.InterruptionFrequency
 import com.kairos.agent.intelligence.KnowledgeGraphEngine
 import com.kairos.agent.intelligence.KnowledgeGraphSnapshot
 import com.kairos.agent.intelligence.LearnedPattern
@@ -66,6 +71,10 @@ import com.kairos.agent.intelligence.MemoryPalaceSearchEngine
 import com.kairos.agent.intelligence.PalaceCounts
 import com.kairos.agent.intelligence.PalaceSearchResult
 import com.kairos.agent.intelligence.PalaceSource
+import com.kairos.agent.intelligence.PersonalisationProfile
+import com.kairos.agent.intelligence.ReminderTiming
+import com.kairos.agent.intelligence.StudySuggestionStyle
+import com.kairos.agent.intelligence.TaskBreakdownStyle
 import com.kairos.agent.memory.MemoryRepository
 import com.kairos.agent.ui.components.AetherSurfaceCard
 import com.kairos.agent.ui.components.ToolTag
@@ -97,6 +106,7 @@ fun MemoryPalaceScreen(
     val scope = rememberCoroutineScope()
 
     val patterns by LearningEngineStore.patterns.collectAsStateWithLifecycle()
+    val learningProfile by LearningEngineStore.profile.collectAsStateWithLifecycle()
     val decisions by DecisionJournalStore.entries.collectAsStateWithLifecycle()
 
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, PalaceTabs.lastIndex)) }
@@ -120,6 +130,7 @@ fun MemoryPalaceScreen(
     var showCorrectionDialog by remember { mutableStateOf(false) }
     var showObservationDialog by remember { mutableStateOf(false) }
     var showNewDecisionDialog by remember { mutableStateOf(false) }
+    var showResetLearningDialog by remember { mutableStateOf(false) }
     var outcomeTarget by remember { mutableStateOf<DecisionEntry?>(null) }
 
     fun refreshSearch() {
@@ -279,7 +290,16 @@ fun MemoryPalaceScreen(
             )
 
             2 -> PalaceLearningTab(
+                profile = learningProfile,
                 patterns = patterns.filter { !it.archived },
+                onToggleLearningEnabled = { enabled ->
+                    LearningEngineStore.setLearningEnabled(context, enabled)
+                    statusBanner = if (enabled) "Personalisation enabled." else "Personalisation paused — hints omitted from prompts."
+                },
+                onUpdateProfile = { transform ->
+                    LearningEngineStore.updateProfile(context, transform)
+                },
+                onRequestResetAll = { showResetLearningDialog = true },
                 onAddObservation = { showObservationDialog = true },
                 onLogCorrection = { showCorrectionDialog = true },
                 onTogglePin = { LearningEngineStore.togglePin(context, it) },
@@ -355,6 +375,31 @@ fun MemoryPalaceScreen(
                 DecisionJournalStore.recordOutcome(context, target.id, actual, DecisionStatus.RESOLVED)
                 outcomeTarget = null
                 statusBanner = "Outcome recorded."
+            }
+        )
+    }
+
+    if (showResetLearningDialog) {
+        AlertDialog(
+            onDismissRequest = { showResetLearningDialog = false },
+            title = { Text("Reset Personalisation?") },
+            text = { Text("This clears all learned patterns, corrections, and preference overrides back to defaults.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        LearningEngineStore.resetAll(context)
+                        showResetLearningDialog = false
+                        statusBanner = "Personalisation reset to defaults."
+                    },
+                    modifier = Modifier.testTag("palace_confirm_reset_learning_btn")
+                ) {
+                    Text("Reset All", color = AetherError)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetLearningDialog = false }) {
+                    Text("Cancel")
+                }
             }
         )
     }
@@ -471,96 +516,193 @@ private fun PalaceSearchTab(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PalaceLearningTab(
+    profile: PersonalisationProfile,
     patterns: List<LearnedPattern>,
+    onToggleLearningEnabled: (Boolean) -> Unit,
+    onUpdateProfile: ((PersonalisationProfile) -> PersonalisationProfile) -> Unit,
+    onRequestResetAll: () -> Unit,
     onAddObservation: () -> Unit,
     onLogCorrection: () -> Unit,
     onTogglePin: (String) -> Unit,
     onArchive: (String) -> Unit,
     onDelete: (String) -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxSize()) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Button(
-                onClick = onLogCorrection,
-                modifier = Modifier.heightIn(min = 48.dp).testTag("palace_log_correction_btn")
-            ) {
-                Icon(Icons.Outlined.EditNote, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Log Correction")
-            }
-            OutlinedButton(
-                onClick = onAddObservation,
-                modifier = Modifier.heightIn(min = 48.dp).testTag("palace_add_observation_btn")
-            ) {
-                Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Add Pattern")
-            }
-        }
-        Spacer(modifier = Modifier.height(10.dp))
-        if (patterns.isEmpty()) {
-            AetherSurfaceCard {
-                Text(
-                    "Record study habits, preferences, or corrections so Kairos remembers how you like to work.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = AetherTextSecondary
-                )
-            }
-        } else {
-            LazyColumn(
-                contentPadding = PaddingValues(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                items(patterns, key = { it.id }) { p ->
-                    val pct = (p.confidence * 100f).toInt()
-                    AetherSurfaceCard(highlighted = p.pinned, contentPadding = 14.dp) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            ToolTag(
-                                text = "${p.category.label.uppercase()} · $pct%",
-                                accent = if (p.pinned) AetherAccent else AetherSuccess
-                            )
-                            Row {
-                                IconButton(onClick = { onTogglePin(p.id) }) {
-                                    Icon(
-                                        Icons.Outlined.PushPin,
-                                        contentDescription = if (p.pinned) "Unpin pattern" else "Pin pattern",
-                                        tint = if (p.pinned) AetherAccent else AetherTextMuted,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                IconButton(onClick = { onArchive(p.id) }) {
-                                    Icon(Icons.Outlined.Archive, contentDescription = "Archive pattern", tint = AetherTextMuted, modifier = Modifier.size(18.dp))
-                                }
-                                IconButton(onClick = { onDelete(p.id) }) {
-                                    Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete pattern", tint = AetherError, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-                        Text(p.summary, style = MaterialTheme.typography.titleSmall, color = AetherTextPrimary)
-                        if (p.detail.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(p.detail, style = MaterialTheme.typography.bodySmall, color = AetherTextSecondary)
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item(key = "learning_profile_card") {
+            AetherSurfaceCard(highlighted = profile.learningEnabled, contentPadding = 14.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Personalisation Profile", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold), color = AetherTextPrimary)
                         Text(
-                            "${p.evidenceCount} observation(s) · ${p.source}",
+                            text = if (profile.learningEnabled) "Applied to assistant prompts." else "Disabled — assistant uses neutral defaults.",
                             style = MaterialTheme.typography.labelSmall,
-                            color = AetherTextMuted
+                            color = if (profile.learningEnabled) AetherSuccess else AetherWarning
                         )
                     }
+                    Switch(
+                        checked = profile.learningEnabled,
+                        onCheckedChange = onToggleLearningEnabled,
+                        modifier = Modifier.testTag("palace_learning_enabled_switch")
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text("Explanation Length", style = MaterialTheme.typography.labelSmall, color = AetherTextMuted)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ExplanationLength.entries.forEach { opt ->
+                        FilterChip(
+                            selected = profile.explanationLength == opt,
+                            onClick = { onUpdateProfile { p -> p.copy(explanationLength = opt) } },
+                            label = { Text(opt.label) },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text("Task Breakdown", style = MaterialTheme.typography.labelSmall, color = AetherTextMuted)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TaskBreakdownStyle.entries.forEach { opt ->
+                        FilterChip(
+                            selected = profile.taskBreakdownStyle == opt,
+                            onClick = { onUpdateProfile { p -> p.copy(taskBreakdownStyle = opt) } },
+                            label = { Text(opt.label) },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text("Reminders & Check-ins", style = MaterialTheme.typography.labelSmall, color = AetherTextMuted)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ReminderTiming.entries.forEach { opt ->
+                        FilterChip(
+                            selected = profile.reminderTiming == opt,
+                            onClick = { onUpdateProfile { p -> p.copy(reminderTiming = opt) } },
+                            label = { Text(opt.label) },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
+                    }
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    InterruptionFrequency.entries.forEach { opt ->
+                        FilterChip(
+                            selected = profile.interruptionFrequency == opt,
+                            onClick = { onUpdateProfile { p -> p.copy(interruptionFrequency = opt) } },
+                            label = { Text("Nudges: ${opt.label}") },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                Text("Study Suggestions", style = MaterialTheme.typography.labelSmall, color = AetherTextMuted)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    StudySuggestionStyle.entries.forEach { opt ->
+                        FilterChip(
+                            selected = profile.studySuggestionStyle == opt,
+                            onClick = { onUpdateProfile { p -> p.copy(studySuggestionStyle = opt) } },
+                            label = { Text(opt.label) },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                TextButton(
+                    onClick = onRequestResetAll,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("palace_reset_learning_btn")
+                ) {
+                    Text("Reset All Learned Data", color = AetherError)
+                }
+            }
+        }
+
+        item(key = "learning_actions") {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onLogCorrection,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("palace_log_correction_btn")
+                ) {
+                    Icon(Icons.Outlined.EditNote, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Log Correction")
+                }
+                OutlinedButton(
+                    onClick = onAddObservation,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("palace_add_observation_btn")
+                ) {
+                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Add Pattern")
+                }
+            }
+        }
+
+        if (patterns.isEmpty()) {
+            item(key = "learning_empty") {
+                AetherSurfaceCard {
+                    Text(
+                        "Record study habits, preferences, or corrections so Kairos remembers how you like to work.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AetherTextSecondary
+                    )
+                }
+            }
+        } else {
+            items(patterns, key = { it.id }) { p ->
+                val pct = (p.confidence * 100f).toInt()
+                AetherSurfaceCard(highlighted = p.pinned, contentPadding = 14.dp) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ToolTag(
+                            text = "${p.category.label.uppercase()} · $pct%",
+                            accent = if (p.pinned) AetherAccent else AetherSuccess
+                        )
+                        Row {
+                            IconButton(onClick = { onTogglePin(p.id) }) {
+                                Icon(
+                                    Icons.Outlined.PushPin,
+                                    contentDescription = if (p.pinned) "Unpin pattern" else "Pin pattern",
+                                    tint = if (p.pinned) AetherAccent else AetherTextMuted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            IconButton(onClick = { onArchive(p.id) }) {
+                                Icon(Icons.Outlined.Archive, contentDescription = "Archive pattern", tint = AetherTextMuted, modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = { onDelete(p.id) }) {
+                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete pattern", tint = AetherError, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                    Text(p.summary, style = MaterialTheme.typography.titleSmall, color = AetherTextPrimary)
+                    if (p.detail.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(p.detail, style = MaterialTheme.typography.bodySmall, color = AetherTextSecondary)
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        "${p.evidenceCount} observation(s) · ${p.source}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AetherTextMuted
+                    )
                 }
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PalaceDecisionsTab(
     decisions: List<DecisionEntry>,
@@ -568,82 +710,151 @@ private fun PalaceDecisionsTab(
     onRecordOutcome: (DecisionEntry) -> Unit,
     onDelete: (String) -> Unit
 ) {
+    var query by remember { mutableStateOf("") }
+    var statusFilter by remember { mutableStateOf<DecisionStatus?>(null) }
+
     val insights = remember(decisions) { DecisionJournalStore.computeInsights(decisions) }
-    Column(modifier = Modifier.fillMaxSize()) {
-        AetherSurfaceCard(contentPadding = 14.dp) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    PalaceMetric("Open", insights.openCount.toString())
-                    PalaceMetric("Due", insights.dueForReviewCount.toString())
-                    PalaceMetric("Avg Conf", "${insights.avgConfidencePercent}%")
-                }
-                Button(
-                    onClick = onAddDecision,
-                    modifier = Modifier.heightIn(min = 48.dp).testTag("palace_new_decision_btn")
+    val retro = remember(decisions) { DecisionJournalStore.computeRetrospective(decisions) }
+    val filtered = remember(decisions, query, statusFilter) {
+        DecisionJournalStore.search(decisions, query, statusFilter)
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item(key = "decisions_metrics") {
+            AetherSurfaceCard(contentPadding = 14.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Log Decision")
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        PalaceMetric("Open", insights.openCount.toString())
+                        PalaceMetric("Due", insights.dueForReviewCount.toString())
+                        PalaceMetric("Avg Conf", "${insights.avgConfidencePercent}%")
+                    }
+                    Button(
+                        onClick = onAddDecision,
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("palace_new_decision_btn")
+                    ) {
+                        Icon(Icons.Outlined.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Log Decision")
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(retro.calibrationNote, style = MaterialTheme.typography.labelSmall, color = AetherTextSecondary)
+                if (retro.resolvedCount > 0) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        "Matched: ${retro.matchedCount} · Partial: ${retro.partialCount} · Diverged: ${retro.divergedCount}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AetherAccent
+                    )
                 }
             }
         }
-        Spacer(modifier = Modifier.height(10.dp))
-        if (decisions.isEmpty()) {
-            AetherSurfaceCard {
-                Text(
-                    "Log key study or life decisions with your expected outcome and review them later to improve judgment.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = AetherTextSecondary
+
+        item(key = "decisions_search") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                    placeholder = { Text("Search decisions, outcomes, tags…") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("palace_decision_search_input")
                 )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FilterChip(
+                        selected = statusFilter == null,
+                        onClick = { statusFilter = null },
+                        label = { Text("All") },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    )
+                    DecisionStatus.entries.forEach { st ->
+                        FilterChip(
+                            selected = statusFilter == st,
+                            onClick = { statusFilter = st },
+                            label = { Text(st.label) },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        if (filtered.isEmpty()) {
+            item(key = "decisions_empty") {
+                AetherSurfaceCard {
+                    Text(
+                        if (decisions.isEmpty()) {
+                            "Log key study or life decisions with your expected outcome and review them later to improve judgment."
+                        } else {
+                            "No decisions match your current search or filter."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AetherTextSecondary
+                    )
+                }
             }
         } else {
-            LazyColumn(
-                contentPadding = PaddingValues(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                items(decisions, key = { it.id }) { dec ->
-                    val statusColor = when (dec.status) {
-                        DecisionStatus.OPEN -> AetherWarning
-                        DecisionStatus.REVIEWED -> AetherAccent
-                        DecisionStatus.RESOLVED -> AetherSuccess
+            items(filtered, key = { it.id }) { dec ->
+                val statusColor = when (dec.status) {
+                    DecisionStatus.OPEN -> AetherWarning
+                    DecisionStatus.REVIEWED -> AetherAccent
+                    DecisionStatus.RESOLVED -> AetherSuccess
+                }
+                val match = remember(dec) {
+                    if (dec.status != DecisionStatus.OPEN) DecisionJournalStore.compareExpectedVsActual(dec) else null
+                }
+                AetherSurfaceCard(contentPadding = 14.dp) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ToolTag(text = "${dec.status.label.uppercase()} · ${dec.confidencePercent}%", accent = statusColor)
+                        IconButton(onClick = { onDelete(dec.id) }) {
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete decision", tint = AetherError, modifier = Modifier.size(18.dp))
+                        }
                     }
-                    AetherSurfaceCard(contentPadding = 14.dp) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                    Text(dec.title, style = MaterialTheme.typography.titleSmall, color = AetherTextPrimary)
+                    if (dec.chosenOption.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text("Chosen: ${dec.chosenOption}", style = MaterialTheme.typography.bodySmall, color = AetherTextSecondary)
+                    }
+                    if (dec.expectedOutcome.isNotBlank()) {
+                        Text("Expected: ${dec.expectedOutcome}", style = MaterialTheme.typography.bodySmall, color = AetherTextMuted)
+                    }
+                    if (dec.actualOutcome.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text("Actual: ${dec.actualOutcome}", style = MaterialTheme.typography.bodySmall, color = AetherSuccess)
+                    }
+                    match?.takeIf { it != DecisionOutcomeMatch.UNCOMPARED }?.let { m ->
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            "Retrospective: ${m.label}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = when (m) {
+                                DecisionOutcomeMatch.MATCHED -> AetherSuccess
+                                DecisionOutcomeMatch.PARTIAL -> AetherWarning
+                                else -> AetherError
+                            }
+                        )
+                    }
+                    if (dec.status == DecisionStatus.OPEN) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = { onRecordOutcome(dec) },
+                            modifier = Modifier.heightIn(min = 48.dp)
                         ) {
-                            ToolTag(text = "${dec.status.label.uppercase()} · ${dec.confidencePercent}%", accent = statusColor)
-                            IconButton(onClick = { onDelete(dec.id) }) {
-                                Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete decision", tint = AetherError, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                        Text(dec.title, style = MaterialTheme.typography.titleSmall, color = AetherTextPrimary)
-                        if (dec.chosenOption.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text("Chosen: ${dec.chosenOption}", style = MaterialTheme.typography.bodySmall, color = AetherTextSecondary)
-                        }
-                        if (dec.expectedOutcome.isNotBlank()) {
-                            Text("Expected: ${dec.expectedOutcome}", style = MaterialTheme.typography.bodySmall, color = AetherTextMuted)
-                        }
-                        if (dec.actualOutcome.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text("Actual: ${dec.actualOutcome}", style = MaterialTheme.typography.bodySmall, color = AetherSuccess)
-                        }
-                        if (dec.status == DecisionStatus.OPEN) {
-                            Spacer(modifier = Modifier.height(6.dp))
-                            OutlinedButton(
-                                onClick = { onRecordOutcome(dec) },
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Record Outcome")
-                            }
+                            Icon(Icons.Outlined.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Record Outcome")
                         }
                     }
                 }

@@ -24,6 +24,8 @@ import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Timeline
+import androidx.compose.material.icons.outlined.Translate
 import androidx.compose.material.icons.outlined.TravelExplore
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.LinearProgressIndicator
@@ -85,6 +87,8 @@ fun AnalyticsScreen(
     onOpenResearch: () -> Unit = {},
     onOpenMissionControl: () -> Unit = {},
     onOpenStudyCompanion: () -> Unit = {},
+    onOpenParallelSimulator: () -> Unit = {},
+    onOpenConversationBridge: () -> Unit = {},
     memoryRepository: MemoryRepository? = null,
     modifier: Modifier = Modifier
 ) {
@@ -354,6 +358,24 @@ fun AnalyticsScreen(
                         onClick = onOpenResearch,
                         trailing = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = AetherTextMuted) },
                         modifier = Modifier.testTag("analytics_open_research")
+                    )
+                    AetherStatusStrip(
+                        title = "Parallel Life Simulator",
+                        subtitle = "Compare schedules, deadlines & study strategies",
+                        icon = Icons.Outlined.Timeline,
+                        iconTint = AetherWarning,
+                        onClick = onOpenParallelSimulator,
+                        trailing = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = AetherTextMuted) },
+                        modifier = Modifier.testTag("analytics_open_simulator")
+                    )
+                    AetherStatusStrip(
+                        title = "Conversation Bridge",
+                        subtitle = "English, Malayalam & Manglish tone & drafting",
+                        icon = Icons.Outlined.Translate,
+                        iconTint = AetherAccentBright,
+                        onClick = onOpenConversationBridge,
+                        trailing = { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null, tint = AetherTextMuted) },
+                        modifier = Modifier.testTag("analytics_open_bridge")
                     )
                     AetherStatusStrip(
                         title = "Time Archaeologist",

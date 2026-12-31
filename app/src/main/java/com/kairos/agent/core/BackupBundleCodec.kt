@@ -5,6 +5,7 @@ import com.kairos.agent.brain.VoiceMacroStore
 import com.kairos.agent.files.VisualQaEngine
 import com.kairos.agent.intelligence.DecisionJournalStore
 import com.kairos.agent.intelligence.LearningEngineStore
+import com.kairos.agent.intelligence.PermissionDriftTracker
 import com.kairos.agent.planner.WorkspaceResumeEngine
 import com.kairos.agent.proactive.AutonomyRuleEngine
 import com.kairos.agent.research.ResearchBriefEngine
@@ -49,6 +50,7 @@ object BackupBundleCodec {
     private const val KEY_WORKFLOWS = "workflows"
     private const val KEY_WORKSPACE_CHECKPOINTS = "workspace_checkpoints"
     private const val KEY_VISUAL_QA_HISTORY = "visual_qa_history"
+    private const val KEY_PERMISSION_DRIFT = "permission_drift"
 
     fun enrichBackup(context: Context, root: JSONObject): JSONObject {
         val appCtx = context.applicationContext
@@ -105,6 +107,9 @@ object BackupBundleCodec {
         }
         if (VisualQaEngine.hasPersistedHistory(appCtx) || VisualQaEngine.history.value.isNotEmpty()) {
             root.put(KEY_VISUAL_QA_HISTORY, VisualQaEngine.exportJson(appCtx))
+        }
+        if (PermissionDriftTracker.hasPersistedData(appCtx) || PermissionDriftTracker.events.value.isNotEmpty()) {
+            root.put(KEY_PERMISSION_DRIFT, PermissionDriftTracker.exportJson(appCtx))
         }
         return root
     }
@@ -203,6 +208,11 @@ object BackupBundleCodec {
         root.optJSONObject(KEY_VISUAL_QA_HISTORY)?.let { obj ->
             VisualQaEngine.importJson(appCtx, obj)
             restored += "visual qa history"
+        }
+
+        root.optJSONObject(KEY_PERMISSION_DRIFT)?.let { obj ->
+            PermissionDriftTracker.importJson(appCtx, obj)
+            restored += "permission drift history"
         }
 
         // Sync live DNS firewall snapshot if either policy or movie protocol changed.

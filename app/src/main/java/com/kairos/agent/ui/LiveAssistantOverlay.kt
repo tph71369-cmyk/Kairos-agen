@@ -371,6 +371,8 @@ class LiveAssistantOverlay(
     private var gestureToggleBtn: Button? = null
     private var sourceView: TextView? = null
     private var micButton: Button? = null
+    private var contextModeView: TextView? = null
+    private var quickActionRow: LinearLayout? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var speechRecognizer: SpeechRecognizer? = null
     private var expanded = false
@@ -424,6 +426,7 @@ class LiveAssistantOverlay(
         coreState = state
         bubbleView?.post { bubbleView?.coreState = state }
         telemetryView?.post { telemetryView?.text = buildTelemetryStrip() }
+        refreshContextActions()
         rootView?.post {
             val border = if (state == CoreVisualState.THREAT) Color.parseColor("#CCE47D83")
             else Color.parseColor("#FF2B3540")
@@ -431,6 +434,46 @@ class LiveAssistantOverlay(
                 setColor(Color.parseColor("#EC10151B"))
                 cornerRadius = 16 * dp
                 setStroke(px(1).coerceAtLeast(1), border)
+            }
+        }
+    }
+
+    private fun refreshContextActions() {
+        val row = quickActionRow ?: return
+        val mode = OverlayContextResolver.resolve(
+            coreState = coreState,
+            activeMissionActive = runCatching {
+                com.kairos.agent.mission.MissionStore.missions.value.any { it.status.isActive() }
+            }.getOrDefault(false),
+            focusSessionActive = runCatching {
+                com.kairos.agent.skills.StudySessionManager.state.value.isRunning
+            }.getOrDefault(false),
+            recentAppPackage = runCatching {
+                com.kairos.agent.device.AgentAccessibilityService.liveTree.value.packageName
+            }.getOrDefault("")
+        )
+        row.post {
+            contextModeView?.text = "MODE: ${mode.label.uppercase()}"
+            row.removeAllViews()
+            OverlayContextResolver.quickActions(mode).forEachIndexed { idx, action ->
+                val chip = Button(context).apply {
+                    text = action.label
+                    isAllCaps = false
+                    textSize = 10f
+                    setTextColor(Color.parseColor("#CBE7F0"))
+                    minimumWidth = px(48)
+                    minimumHeight = px(48)
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor("#182530"))
+                        cornerRadius = 10 * dp
+                        setStroke(px(1).coerceAtLeast(1), Color.parseColor("#283E4E"))
+                    }
+                    layoutParams = LinearLayout.LayoutParams(0, px(48), 1f).apply {
+                        if (idx > 0) leftMargin = px(4)
+                    }
+                    setOnClickListener { submitCommand(action.command, source = "overlay_ambient_${mode.name.lowercase()}") }
+                }
+                row.addView(chip)
             }
         }
     }
@@ -663,12 +706,27 @@ class LiveAssistantOverlay(
             setOnClickListener { submitTextQuery() }
         }
 
+        val modeBadge = TextView(context).apply {
+            text = "MODE: GENERAL"
+            typeface = android.graphics.Typeface.MONOSPACE
+            setTextColor(Color.parseColor("#4CD6A9"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+            setPadding(0, px(2), 0, px(3))
+        }
+        val quickRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, px(6))
+        }
+
         actionsRow.addView(micBtn)
         actionsRow.addView(sendBtn)
 
         panel.addView(headerRow)
         panel.addView(telemetry)
         panel.addView(status)
+        panel.addView(modeBadge)
+        panel.addView(quickRow)
         panel.addView(camRow)
         panel.addView(gestureDebug)
         panel.addView(sourceLink)
@@ -707,8 +765,11 @@ class LiveAssistantOverlay(
             gestureToggleBtn = camToggle
             sourceView = sourceLink
             micButton = micBtn
+            contextModeView = modeBadge
+            quickActionRow = quickRow
             layoutParams = params
             lifecycleState = OverlayLifecycleState.ACTIVE
+            refreshContextActions()
             DebugLog.info("LiveOverlay", "Floating Aether orbital overlay attached (state=ACTIVE)")
             true
         }.getOrElse { err ->
@@ -954,6 +1015,8 @@ class LiveAssistantOverlay(
         gestureToggleBtn = null
         sourceView = null
         micButton = null
+        contextModeView = null
+        quickActionRow = null
         layoutParams = null
         expanded = false
         lifecycleState = OverlayLifecycleState.IDLE

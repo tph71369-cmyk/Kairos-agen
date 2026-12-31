@@ -77,6 +77,7 @@ private val PlannerTabs = listOf("Today's Plan", "Where Was I?")
 fun DailyPlannerScreen(
     assistantName: String,
     onBack: () -> Unit,
+    onOpenSimulator: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -206,17 +207,27 @@ fun DailyPlannerScreen(
                             }
                         }
                         Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedButton(
-                            onClick = {
-                                val created = UnifiedDailyPlannerEngine.promoteTomorrowPlanToTasks(context)
-                                refreshTick++
-                                statusBanner = if (created > 0) "Synced $created item(s) from Tomorrow Plan." else "Tomorrow Plan is already synced."
-                            },
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("planner_sync_tomorrow_btn")
-                        ) {
-                            Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Sync Tomorrow Plan → Tasks")
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    val created = UnifiedDailyPlannerEngine.promoteTomorrowPlanToTasks(context)
+                                    refreshTick++
+                                    statusBanner = if (created > 0) "Synced $created item(s) from Tomorrow Plan." else "Tomorrow Plan is already synced."
+                                },
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("planner_sync_tomorrow_btn")
+                            ) {
+                                Icon(Icons.Outlined.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Sync Tomorrow")
+                            }
+                            OutlinedButton(
+                                onClick = onOpenSimulator,
+                                modifier = Modifier.heightIn(min = 48.dp).testTag("planner_open_simulator_btn")
+                            ) {
+                                Icon(Icons.Outlined.History, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("What-If Simulator")
+                            }
                         }
                     }
                 }

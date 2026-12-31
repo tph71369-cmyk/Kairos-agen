@@ -783,6 +783,13 @@ class AgentBrain(
                 appendLine()
                 appendLine(techDecision.reflexionNote)
             }
+            val learningHints = context?.let {
+                runCatching { com.kairos.agent.intelligence.LearningEngineStore.buildPromptHints(it) }.getOrDefault("")
+            }.orEmpty()
+            if (learningHints.isNotBlank()) {
+                appendLine()
+                appendLine(learningHints)
+            }
             appendLine(ScreenAgentLoop.STRICT_SYSTEM_INSTRUCTION)
             appendLine("AGENT: never ask for mark/node IDs, bounds, or coordinates; never emit wait_seconds; after open_app take a goal-directed step; prefer Android intent tools first; pure chat uses action=\"done\" with concise summary.")
             if (playbooksBlock.isNotBlank()) {
@@ -1520,6 +1527,13 @@ class AgentBrain(
             if (resolvedTech.reflexionNote.isNotBlank()) {
                 appendLine()
                 appendLine(resolvedTech.reflexionNote)
+            }
+            val learningHints = context?.let {
+                runCatching { com.kairos.agent.intelligence.LearningEngineStore.buildPromptHints(it) }.getOrDefault("")
+            }.orEmpty()
+            if (learningHints.isNotBlank()) {
+                appendLine()
+                appendLine(learningHints)
             }
         }.trim()
         val messages = conversationContext?.buildLlmMessages(

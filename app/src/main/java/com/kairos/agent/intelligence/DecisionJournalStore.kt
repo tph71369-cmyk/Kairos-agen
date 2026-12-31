@@ -30,12 +30,29 @@ data class DecisionEntry(
     val updatedAtMs: Long = System.currentTimeMillis()
 )
 
+enum class DecisionOutcomeMatch(val label: String) {
+    MATCHED("Matched expectation"),
+    PARTIAL("Partially matched"),
+    DIVERGED("Diverged"),
+    UNCOMPARED("Missing expected/actual text")
+}
+
 data class DecisionInsights(
     val totalDecisions: Int = 0,
     val openCount: Int = 0,
     val dueForReviewCount: Int = 0,
     val resolvedCount: Int = 0,
     val avgConfidencePercent: Int = 0
+)
+
+data class DecisionRetrospectiveSummary(
+    val resolvedCount: Int = 0,
+    val avgResolvedConfidencePercent: Int = 0,
+    val matchedCount: Int = 0,
+    val partialCount: Int = 0,
+    val divergedCount: Int = 0,
+    val uncomparedCount: Int = 0,
+    val calibrationNote: String = "No resolved decisions with recorded outcomes yet."
 )
 
 /**
@@ -144,6 +161,83 @@ object DecisionJournalStore {
         return _entries.value.filter {
             it.status == DecisionStatus.OPEN && it.reviewAtMs > 0L && it.reviewAtMs <= nowMs
         }.sortedBy { it.reviewAtMs }
+    }
+
+    fun search(
+        items: List<DecisionEntry> = _entries.value,
+        query: String = "",
+        statusFilter: DecisionStatus? = null
+    ): List<DecisionEntry> {
+        val q = query.trim().lowercase()
+        return items.filter { entry ->
+            val statusOk = statusFilter == null || entry.status == statusFilter
+            if (!statusOk) return@filter false
+            if (q.isEmpty()) return@filter true
+            entry.title.lowercase().contains(q) ||
+                entry.contextNote.lowercase().contains(q) ||
+                entry.chosenOption.lowercase().contains(q) ||
+                entry.expectedOutcome.lowercase().contains(q) ||
+                entry.actualOutcome.lowercase().contains(q) ||
+                entry.tags.any { it.lowercase().contains(q) }
+        }
+    }
+
+    /**
+     * Lightweight lexical overlap comparison between expected and actual outcomes.
+     * Clearly heuristic — never presented as an AI judgment.
+     */
+    fun compareExpectedVsActual(entry: DecisionEntry): DecisionOutcomeMatch {
+        val exp = entry.expectedOutcome.trim()
+        val act = entry.actualOutcome.trim()
+        if (exp.isEmpty() || act.isEmpty()) return DecisionOutcomeMatch.UNCOMPARED
+
+        val stopWords = setOf("the", "and", "for", "with", "that", "this", "from", "into", "will", "was", "were", "have", "had", "but", "not")
+        fun tokenize(s: String): Set<String> = s.lowercase()
+            .split(Regex("[^a-z0-9]+"))
+            .filter { it.length >= 3 && it !in stopWords }
+            .toSet()
+
+        val expTokens = tokenize(exp)
+        val actTokens = tokenize(act)
+        if (expTokens.isEmpty() || actTokens.isEmpty()) return DecisionOutcomeMatch.UNCOMPARED
+
+        val negativeCue = listOf("missed", "failed", "worse", "didn't", "didnt", "never", "unable", "cancelled", "dropped").any {
+            act.lowercase().contains(it)
+        }
+        val overlap = expTokens.intersect(actTokens).size.toFloat() / expTokens.size.toFloat()
+        return when {
+            negativeCue && overlap < 0.6f -> DecisionOutcomeMatch.DIVERGED
+            overlap >= 0.45f -> DecisionOutcomeMatch.MATCHED
+            overlap >= 0.15f -> DecisionOutcomeMatch.PARTIAL
+            else -> DecisionOutcomeMatch.DIVERGED
+        }
+    }
+
+    fun computeRetrospective(items: List<DecisionEntry> = _entries.value): DecisionRetrospectiveSummary {
+        val resolved = items.filter { it.status == DecisionStatus.RESOLVED || it.status == DecisionStatus.REVIEWED }
+        if (resolved.isEmpty()) return DecisionRetrospectiveSummary()
+        val avgConf = resolved.map { it.confidencePercent }.average().toInt()
+        val buckets = resolved.groupingBy { compareExpectedVsActual(it) }.eachCount()
+        val matched = buckets[DecisionOutcomeMatch.MATCHED] ?: 0
+        val partial = buckets[DecisionOutcomeMatch.PARTIAL] ?: 0
+        val diverged = buckets[DecisionOutcomeMatch.DIVERGED] ?: 0
+        val uncompared = buckets[DecisionOutcomeMatch.UNCOMPARED] ?: 0
+        val comparedTotal = matched + partial + diverged
+        val note = when {
+            comparedTotal == 0 -> "Add both expected and actual outcomes to see retrospective comparisons."
+            diverged > matched -> "Heuristic check: $diverged/$comparedTotal resolved outcome(s) diverged from expectation (avg confidence $avgConf%). Consider calibrating assumptions."
+            matched >= comparedTotal / 2 + 1 -> "Heuristic check: $matched/$comparedTotal resolved outcome(s) broadly matched expectation (avg confidence $avgConf%)."
+            else -> "Heuristic check: mixed results across $comparedTotal compared decision(s) ($matched matched, $partial partial, $diverged diverged)."
+        }
+        return DecisionRetrospectiveSummary(
+            resolvedCount = resolved.size,
+            avgResolvedConfidencePercent = avgConf,
+            matchedCount = matched,
+            partialCount = partial,
+            divergedCount = diverged,
+            uncomparedCount = uncompared,
+            calibrationNote = note
+        )
     }
 
     fun computeInsights(

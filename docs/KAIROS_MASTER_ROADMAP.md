@@ -3,8 +3,8 @@
 Assistant identity: **ORIN** (configurable from Settings and reflected consistently across the app).
 
 ## Status Overview
-- **Stages 1–9:** Completed
-- **Next Stage:** **Stage 10** — Privacy Sentinel, personalisation and remaining advanced capabilities
+- **Stages 1–10:** Completed
+- **Next Stage:** **Stage 11** — UI integration, performance optimisation and regression testing
 
 ---
 
@@ -21,8 +21,8 @@ Assistant identity: **ORIN** (configurable from Settings and reflected consisten
 | Stage 7 | Adaptive Attention Guardian, VPN and app-blocker integration | Completed |
 | Stage 8 | Background missions, automation and self-healing execution (+ Time Archaeologist, Privacy Sentinel, Service State Registry & real-device verification) | Completed |
 | Stage 9 | Researcher, visual intelligence, knowledge graph and analytics | Completed |
-| Stage 10 | Privacy Sentinel, personalisation and remaining advanced capabilities | **Next** |
-| Stage 11 | UI integration, performance optimisation and regression testing | Pending |
+| Stage 10 | Privacy Sentinel, personalisation and remaining advanced capabilities | Completed |
+| Stage 11 | UI integration, performance optimisation and regression testing | **Next** |
 
 ---
 

@@ -97,6 +97,8 @@ object KairosRoutes {
     const val PRIVACY_SENTINEL = "privacy_sentinel"
     const val SERVICE_DIAGNOSTICS = "service_diagnostics"
     const val KNOWLEDGE_GRAPH = "knowledge_graph"
+    const val PARALLEL_LIFE_SIMULATOR = "parallel_life_simulator"
+    const val CONVERSATION_BRIDGE = "conversation_bridge"
 }
 
 private data class NavDestination(
@@ -556,6 +558,21 @@ fun KairosApp(
                             composable(KairosRoutes.DAILY_PLANNER) {
                                 DailyPlannerScreen(
                                     assistantName = settings.effectiveAssistantName(),
+                                    onBack = { navController.popBackStack() },
+                                    onOpenSimulator = { navController.navigate(KairosRoutes.PARALLEL_LIFE_SIMULATOR) }
+                                )
+                            }
+                            composable(KairosRoutes.PARALLEL_LIFE_SIMULATOR) {
+                                ParallelLifeSimulatorScreen(
+                                    assistantName = settings.effectiveAssistantName(),
+                                    onBack = { navController.popBackStack() }
+                                )
+                            }
+                            composable(KairosRoutes.CONVERSATION_BRIDGE) {
+                                ConversationBridgeScreen(
+                                    settings = settings,
+                                    providerChain = brainChain,
+                                    assistantName = settings.effectiveAssistantName(),
                                     onBack = { navController.popBackStack() }
                                 )
                             }
@@ -603,6 +620,8 @@ fun KairosApp(
                                     onOpenResearch = { navController.navigate(KairosRoutes.RESEARCH_WORKFLOWS) },
                                     onOpenMissionControl = { navController.navigate(KairosRoutes.MISSION_CONTROL) },
                                     onOpenStudyCompanion = { navController.navigate(KairosRoutes.STUDY_COMPANION) },
+                                    onOpenParallelSimulator = { navController.navigate(KairosRoutes.PARALLEL_LIFE_SIMULATOR) },
+                                    onOpenConversationBridge = { navController.navigate(KairosRoutes.CONVERSATION_BRIDGE) },
                                     memoryRepository = app.container.memoryRepository
                                 )
                             }
