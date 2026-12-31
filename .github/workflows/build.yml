@@ -162,11 +162,36 @@ jobs:
 
       - name: Run Unit Tests
         run: |
+          TEST_TMPDIR="${{ steps.test_env.outputs.test_tmpdir }}"
+          echo "=== [monitor start $(date -u +%H:%M:%S)] tmpdir=$TEST_TMPDIR ==="
+          du -sh "$TEST_TMPDIR" 2>/dev/null || true
+          (
+            trap 'if [ -n "${SLEEP_PID:-}" ]; then kill "$SLEEP_PID" 2>/dev/null || true; fi; exit 0' TERM INT
+            while true; do
+              sleep 30 &
+              SLEEP_PID=$!
+              wait "$SLEEP_PID" || break
+              echo "=== [monitor $(date -u +%H:%M:%S)] tmpdir size & free disk ==="
+              du -sh "$TEST_TMPDIR" 2>/dev/null || echo "(tmpdir missing)"
+              df -h /tmp "$RUNNER_TEMP" 2>/dev/null | awk 'NR==1 || !seen[$1,$6]++' || df -h
+            done
+          ) &
+          MONITOR_PID=$!
+          stop_monitor() {
+            kill -TERM "$MONITOR_PID" 2>/dev/null || true
+            wait "$MONITOR_PID" 2>/dev/null || true
+          }
+          trap stop_monitor EXIT
+          set +e
           ./gradlew :app:testDebugUnitTest \
             --max-workers=1 \
             --no-parallel \
-            -Dkairos.test.tmpdir="${{ steps.test_env.outputs.test_tmpdir }}" \
+            -Dkairos.test.tmpdir="$TEST_TMPDIR" \
             --stacktrace
+          TEST_RC=$?
+          stop_monitor
+          trap - EXIT
+          exit "$TEST_RC"
 
       - name: Check disk space and clean test temp dirs
         if: always()

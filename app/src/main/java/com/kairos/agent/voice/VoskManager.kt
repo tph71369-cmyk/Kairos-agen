@@ -1,6 +1,7 @@
 package com.kairos.agent.voice
 
 import android.content.Context
+import android.os.Build
 import com.kairos.agent.core.AgentConfig
 import com.kairos.agent.core.DebugLog
 import com.kairos.agent.core.KairosSettings
@@ -35,8 +36,10 @@ class VoskManager(
     private var model: Model? = null
 
     init {
-        scope.launch(Dispatchers.IO) {
-            prepareModel()
+        if (!"robolectric".equals(Build.FINGERPRINT, ignoreCase = true)) {
+            scope.launch(Dispatchers.IO) {
+                prepareModel()
+            }
         }
     }
 

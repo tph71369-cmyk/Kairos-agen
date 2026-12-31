@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.os.Build
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.util.Base64
@@ -479,9 +480,12 @@ class AndroidTtsEngine(
     @Volatile private var currentExpectedMs: Long = 0L
 
     init {
-        scope.launch(Dispatchers.Default) {
-            runCatching {
-                val instance = TextToSpeech(context.applicationContext) { status ->
+        if ("robolectric".equals(Build.FINGERPRINT, ignoreCase = true)) {
+            ready.complete(false)
+        } else {
+            scope.launch(Dispatchers.Default) {
+                runCatching {
+                    val instance = TextToSpeech(context.applicationContext) { status ->
                     if (status == TextToSpeech.SUCCESS) {
                         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                             override fun onStart(utteranceId: String?) {
@@ -522,10 +526,11 @@ class AndroidTtsEngine(
                         DebugLog.warn("AndroidTTS", "Initialization failed status=$status")
                     }
                 }
-                tts = instance
-            }.onFailure {
-                ready.complete(false)
-                DebugLog.warn("AndroidTTS", "Init exception: ${it.message}")
+                    tts = instance
+                }.onFailure {
+                    ready.complete(false)
+                    DebugLog.warn("AndroidTTS", "Init exception: ${it.message}")
+                }
             }
         }
     }

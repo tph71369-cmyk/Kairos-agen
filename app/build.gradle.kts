@@ -68,9 +68,10 @@ android {
     unitTests {
       isIncludeAndroidResources = true
       all {
-        it.maxHeapSize = "1536m"
-        // Keep Robolectric in a single test worker JVM so nativeruntime (~200 MB extracted once per JVM)
-        // is not duplicated across concurrent forks on constrained CI runners.
+        it.forkEvery = 20L
+        it.maxHeapSize = "2g"
+        // Keep a single test worker JVM at a time while cycling forks every 20 tests so
+        // Robolectric temp dirs, nativeruntime extractions, and coroutines are reclaimed cleanly.
         it.maxParallelForks = 1
         if (!testTmpDir.isNullOrBlank()) {
           it.systemProperty("java.io.tmpdir", testTmpDir)

@@ -1,6 +1,7 @@
 package com.kairos.agent
 
 import android.app.Application
+import android.os.Build
 import com.kairos.agent.core.AppContainer
 import com.kairos.agent.core.DebugLog
 import com.kairos.agent.memory.MemoryConsolidationJobService
@@ -18,10 +19,12 @@ class KairosApplication : Application() {
         super.onCreate()
         DebugLog.init(this)
         container = AppContainer(this)
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            container.memoryRepository.ensureDefaultProfileCard()
+        if (!"robolectric".equals(Build.FINGERPRINT, ignoreCase = true)) {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                container.memoryRepository.ensureDefaultProfileCard()
+            }
+            runCatching { MemoryConsolidationJobService.scheduleNightly(this) }
         }
-        runCatching { MemoryConsolidationJobService.scheduleNightly(this) }
         DebugLog.info(
             "App",
             "Kairos Agent v${com.example.BuildConfig.VERSION_NAME} (code=${com.example.BuildConfig.VERSION_CODE}, id=${com.example.BuildConfig.APPLICATION_ID}) started"

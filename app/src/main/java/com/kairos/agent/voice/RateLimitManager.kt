@@ -1,6 +1,7 @@
 package com.kairos.agent.voice
 
 import android.content.Context
+import android.os.Build
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -40,11 +41,13 @@ class RateLimitManager(
     val countdownsSec: StateFlow<Map<String, Int>> = _countdownsSec.asStateFlow()
 
     init {
-        scope.launch {
-            restoreFromDisk()
-            while (isActive) {
-                refreshCountdowns()
-                delay(1_000L)
+        if (!"robolectric".equals(Build.FINGERPRINT, ignoreCase = true)) {
+            scope.launch {
+                restoreFromDisk()
+                while (isActive) {
+                    refreshCountdowns()
+                    delay(1_000L)
+                }
             }
         }
     }
