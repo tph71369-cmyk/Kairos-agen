@@ -1,0 +1,56 @@
+<resources>
+    <string name="app_name">കൈറോസ് ഏജന്റ്</string>
+    <string name="app_subtitle">ഓട്ടോണമസ് HUD</string>
+    <string name="phase_badge">v1.0 · പരീക്ഷണാത്മക പതിപ്പ്</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">ഹോം</string>
+    <string name="nav_agent">ഏജന്റ് വ്യൂ</string>
+    <string name="nav_memory">മെമ്മറി</string>
+    <string name="nav_settings">ക്രമീകരണങ്ങൾ</string>
+    <string name="nav_readiness">സജ്ജത</string>
+
+    <!-- Orb states -->
+    <string name="state_idle">വിശ്രമത്തിൽ</string>
+    <string name="state_listening">കേൾക്കുന്നു</string>
+    <string name="state_thinking">ചിന്തിക്കുന്നു</string>
+    <string name="state_acting">പ്രവർത്തിക്കുന്നു</string>
+    <string name="state_speaking">സംസാരിക്കുന്നു</string>
+    <string name="state_limited">പരിമിതം</string>
+
+    <!-- Home -->
+    <string name="action_pause">നിർത്തുക</string>
+    <string name="action_resume">തുടരുക</string>
+    <string name="action_stop">നിർത്തുക</string>
+    <string name="action_send">അയയ്ക്കുക</string>
+    <string name="action_logs">ലോഗുകൾ</string>
+    <string name="hint_type_instead">ഒരു നിർദ്ദേശം ടൈപ്പ് ചെയ്യുക…</string>
+    <string name="live_caption_label">തത്സമയ സന്ദേശം</string>
+    <string name="orb_simulator_label">ഓർബ് സ്റ്റേറ്റ് സിമുലേറ്റർ</string>
+    <string name="chip_open_chrome">ക്രോം തുറക്കുക</string>
+    <string name="chip_whats_on_screen">സ്ക്രീനിൽ എന്താണ്?</string>
+    <string name="chip_diagnostics">പരിശോധന</string>
+    <string name="chip_remember">ഇത് ഓർക്കുക…</string>
+
+    <!-- Status Pills -->
+    <string name="pill_mic">മൈക്ക്</string>
+    <string name="pill_net_online">ഓൺലൈൻ</string>
+    <string name="pill_net_offline">ഓഫ്‌ലൈൻ</string>
+    <string name="pill_memory_on">മെമ്മറി ഓൺ</string>
+    <string name="pill_memory_off">മെമ്മറി ഓഫ്</string>
+
+    <!-- Settings & Readiness -->
+    <string name="settings_title">ക്രമീകരണങ്ങൾ</string>
+    <string name="settings_search_hint">ക്രമീകരണങ്ങൾ തിരയുക…</string>
+    <string name="readiness_title">ഉപകരണ സജ്ജത</string>
+    <string name="readiness_granted">തയ്യാർ</string>
+    <string name="readiness_missing">നടപടി ആവശ്യമാണ്</string>
+    <string name="readiness_refresh">പുതുക്കുക</string>
+
+    <!-- Debug Logs -->
+    <string name="logs_title">ഡീബഗ് ലോഗ്</string>
+    <string name="logs_copy">ലോഗ് പകർത്തുക</string>
+    <string name="logs_share">ലോഗ് പങ്കിടുക</string>
+    <string name="logs_clear">മായ്ക്കുക</string>
+    <string name="logs_copied">ലോഗുകൾ പകർത്തി</string>
+</resources>

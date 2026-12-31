@@ -1,0 +1,8 @@
+{
+  "name": "Kairos Agent",
+  "description": "An always-on, Jarvis-style voice and text autonomous AI agent that sees and controls your Android tablet.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

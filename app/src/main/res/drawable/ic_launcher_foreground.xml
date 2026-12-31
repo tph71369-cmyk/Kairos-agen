@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original scalable KAIROS Aether Star (Hourglass-Compass) vector emblem -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle outer compass reticle ring -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,28 A26,26 0 1,1 53.99,28 Z"
+        android:strokeWidth="1.2"
+        android:strokeColor="#6656B0FF" />
+    <!-- Cardinal reticle crosshair ticks -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M21,54 L30,54 M78,54 L87,54"
+        android:strokeWidth="0.9"
+        android:strokeColor="#808CCBFF"
+        android:strokeLineCap="round" />
+
+    <!-- North faceted spindle needle (left silver / right ice blue) -->
+    <path
+        android:fillColor="#FFE6F1FC"
+        android:pathData="M54,22 L49.5,40.5 L54,40.5 Z" />
+    <path
+        android:fillColor="#FF56B0FF"
+        android:pathData="M54,22 L54,40.5 L58.5,40.5 Z" />
+
+    <!-- South faceted spindle needle (left deep blue / right ice blue) -->
+    <path
+        android:fillColor="#FF2F78C4"
+        android:pathData="M54,86 L49.5,67.5 L54,67.5 Z" />
+    <path
+        android:fillColor="#FF8CCBFF"
+        android:pathData="M54,86 L54,67.5 L58.5,67.5 Z" />
+
+    <!-- Upper hourglass-crown wing -->
+    <path
+        android:fillColor="#FFD9E7F6"
+        android:pathData="M34,42 L74,42 L68,46 L61.5,46 L54,52.5 L46.5,46 L40,46 Z" />
+    <path
+        android:fillColor="#FF7FA6CF"
+        android:pathData="M54,42 L74,42 L68,46 L61.5,46 L54,52.5 Z" />
+    <!-- Inner dark void triangle for crisp silhouette -->
+    <path
+        android:fillColor="#FF0A121D"
+        android:pathData="M48.5,46 L59.5,46 L54,50.8 Z" />
+
+    <!-- Lower hourglass-chevron wings -->
+    <path
+        android:fillColor="#FFD5E4F4"
+        android:pathData="M54,55.5 L34.5,67 L42.5,67 L54,60.2 Z" />
+    <path
+        android:fillColor="#FF8CCBFF"
+        android:pathData="M54,55.5 L73.5,67 L65.5,67 L54,60.2 Z" />
+</vector>

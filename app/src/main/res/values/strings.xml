@@ -1,0 +1,91 @@
+<resources>
+    <string name="app_name">Kairos Agent</string>
+    <string name="app_subtitle">AUTONOMOUS HUD</string>
+    <string name="phase_badge">v1.0 · Experimental &amp; Release</string>
+    <string name="accessibility_service_desc">Reads the active screen hierarchy and executes tap, type, scroll, and back actions when Kairos Agent runs a task.</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Home</string>
+    <string name="nav_study">Study</string>
+    <string name="nav_analytics">Analytics</string>
+    <string name="nav_agent">Agent</string>
+    <string name="nav_memory">Memory</string>
+    <string name="nav_settings">Settings</string>
+    <string name="nav_readiness">Readiness</string>
+
+    <!-- Orb states -->
+    <string name="state_idle">Idle</string>
+    <string name="state_listening">Listening</string>
+    <string name="state_thinking">Thinking</string>
+    <string name="state_acting">Acting</string>
+    <string name="state_speaking">Speaking</string>
+    <string name="state_limited">Rate Limited</string>
+
+    <!-- Home -->
+    <string name="action_pause">Pause</string>
+    <string name="action_resume">Resume</string>
+    <string name="action_stop">STOP</string>
+    <string name="action_send">Send</string>
+    <string name="action_logs">Logs</string>
+    <string name="hint_type_instead">Type a command or message…</string>
+    <string name="live_caption_label">LIVE CAPTION</string>
+    <string name="orb_simulator_label">Orb State Simulator</string>
+    <string name="chip_open_chrome">Open Chrome</string>
+    <string name="chip_whats_on_screen">What\'s on screen?</string>
+    <string name="chip_diagnostics">Diagnostics</string>
+    <string name="chip_remember">Remember that…</string>
+    <string name="chat_empty_title">Kairos HUD Ready</string>
+    <string name="chat_empty_body">Tap any orb state above to preview animations, or send a message below to test the conversation stream.</string>
+    <string name="cd_orb">Kairos status orb</string>
+    <string name="cd_open_logs">Open debug logs</string>
+    <string name="cd_open_readiness">Open device readiness checklist</string>
+    <string name="cd_stop_agent">Stop agent immediately</string>
+    <string name="cd_send_message">Send message</string>
+    <string name="cd_toggle_secret">Toggle secret visibility</string>
+
+    <!-- Status Pills -->
+    <string name="pill_mic">Mic</string>
+    <string name="pill_stt">STT</string>
+    <string name="pill_tts">TTS</string>
+    <string name="pill_net_online">Online</string>
+    <string name="pill_net_offline">Offline</string>
+    <string name="pill_quota_ok">Quota OK</string>
+    <string name="pill_memory_on">Memory On</string>
+    <string name="pill_memory_off">Memory Off</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_search_hint">Search settings…</string>
+    <string name="settings_section_voice">Voice &amp; Audio</string>
+    <string name="settings_section_models">Models &amp; Keys</string>
+    <string name="settings_section_memory">Memory</string>
+    <string name="settings_section_device">Device Control</string>
+    <string name="settings_section_routines">Routines &amp; Smart Home</string>
+    <string name="settings_section_advanced">Advanced</string>
+    <string name="settings_saved_note">Changes save automatically to local DataStore.</string>
+    <string name="settings_open_readiness">Device Readiness Checklist</string>
+    <string name="settings_open_logs">Open Debug Log Sheet</string>
+    <string name="settings_reset_defaults">Reset Model Defaults</string>
+
+    <!-- Readiness -->
+    <string name="readiness_title">Device Readiness</string>
+    <string name="readiness_subtitle">Redmi Pad SE 4G · HyperOS Checklist</string>
+    <string name="readiness_granted">Ready</string>
+    <string name="readiness_missing">Action Needed</string>
+    <string name="readiness_refresh">Refresh Status</string>
+    <string name="readiness_restricted_tip">On HyperOS / Android 13+: open App Info → top-right menu → "Allow restricted settings" before enabling Accessibility.</string>
+
+    <!-- Debug Logs -->
+    <string name="logs_title">Debug Log</string>
+    <string name="logs_copy">Copy logs</string>
+    <string name="logs_share">Share logs</string>
+    <string name="logs_clear">Clear</string>
+    <string name="logs_copied">Logs copied to clipboard</string>
+    <string name="logs_test_turn">Log Test Turn</string>
+    <string name="logs_empty">No events recorded yet.</string>
+
+    <!-- Teach Mode -->
+    <string name="teach_tile_label">Teach Kairos</string>
+    <string name="teach_mode_title">Teach Mode</string>
+    <string name="teach_skill_editor_title">Skill Editor</string>
+</resources>

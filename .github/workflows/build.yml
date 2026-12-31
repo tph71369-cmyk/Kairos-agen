@@ -1,0 +1,196 @@
+name: Build Kairos Agent APK
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore cached debug keystore
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: kairos-debug-keystore-v1
+
+      - name: Ensure persistent debug keystore
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
+            echo "Restoring debug.keystore from DEBUG_KEYSTORE_BASE64 secret"
+            printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > debug.keystore
+            keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA256:|SHA1:|Owner:"
+          elif [ ! -f debug.keystore ]; then
+            echo "Generating new debug.keystore (will be cached for future builds)"
+            keytool -genkeypair -v \
+              -keystore debug.keystore \
+              -storepass android \
+              -alias androiddebugkey \
+              -keypass android \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Android Debug,O=Android,C=US"
+            keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA256:|SHA1:|Owner:" || true
+          else
+            echo "Using cached debug.keystore"
+            keytool -list -v -keystore debug.keystore -storepass android -alias androiddebugkey | grep -E "SHA256:|SHA1:|Owner:" || true
+          fi
+
+      - name: Download Vosk small English model into assets
+        run: |
+          MODEL_DIR="app/src/main/assets/vosk-model-small-en-us"
+          if [ ! -f "$MODEL_DIR/conf/model.conf" ]; then
+            mkdir -p app/src/main/assets
+            curl -L --fail -o /tmp/vosk-model.zip \
+              "https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip"
+            unzip -q /tmp/vosk-model.zip -d /tmp/vosk-extract
+            rm -rf "$MODEL_DIR"
+            mv /tmp/vosk-extract/vosk-model-small-en-us-0.15 "$MODEL_DIR"
+            rm -rf /tmp/vosk-model.zip /tmp/vosk-extract
+          fi
+
+      - name: Download MediaPipe hand_landmarker.task into assets
+        run: |
+          MODEL_FILE="app/src/main/assets/hand_landmarker.task"
+          mkdir -p app/src/main/assets
+          MIN_BYTES=1048576
+          if [ -f "$MODEL_FILE" ] && [ "$(wc -c < "$MODEL_FILE")" -ge "$MIN_BYTES" ]; then
+            echo "Using existing hand_landmarker.task ($(wc -c < "$MODEL_FILE") bytes)"
+          else
+            rm -f "$MODEL_FILE"
+            PRIMARY_URL="https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task"
+            FALLBACK_URL="https://huggingface.co/litert-community/MediaPipe-HandLandmarker-Full/resolve/main/hand_landmarker.task"
+            if ! curl -L --fail --retry 2 --connect-timeout 15 -o "$MODEL_FILE" "$PRIMARY_URL"; then
+              echo "Primary URL failed; trying fallback URL..."
+              rm -f "$MODEL_FILE"
+              curl -L --fail --retry 2 --connect-timeout 15 -o "$MODEL_FILE" "$FALLBACK_URL"
+            fi
+          fi
+          if [ ! -f "$MODEL_FILE" ]; then
+            echo "ERROR: hand_landmarker.task missing at $MODEL_FILE"
+            exit 1
+          fi
+          SIZE="$(wc -c < "$MODEL_FILE")"
+          if [ "$SIZE" -lt "$MIN_BYTES" ]; then
+            echo "ERROR: hand_landmarker.task too small ($SIZE bytes < $MIN_BYTES)"
+            rm -f "$MODEL_FILE"
+            exit 1
+          fi
+          echo "Verified hand_landmarker.task ($SIZE bytes)"
+
+      - name: Download MediaPipe face_landmarker.task into assets
+        run: |
+          MODEL_FILE="app/src/main/assets/face_landmarker.task"
+          mkdir -p app/src/main/assets
+          MIN_BYTES=1048576
+          if [ -f "$MODEL_FILE" ] && [ "$(wc -c < "$MODEL_FILE")" -ge "$MIN_BYTES" ]; then
+            echo "Using existing face_landmarker.task ($(wc -c < "$MODEL_FILE") bytes)"
+          else
+            rm -f "$MODEL_FILE"
+            PRIMARY_URL="https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task"
+            FALLBACK_URL="https://huggingface.co/qualcomm/MediaPipe-Face-Detection/resolve/main/face_landmarker.task"
+            if ! curl -L --fail --retry 2 --connect-timeout 15 -o "$MODEL_FILE" "$PRIMARY_URL"; then
+              echo "Primary face_landmarker URL failed; trying fallback URL..."
+              rm -f "$MODEL_FILE"
+              curl -L --fail --retry 2 --connect-timeout 15 -o "$MODEL_FILE" "$FALLBACK_URL" || true
+            fi
+          fi
+          if [ -f "$MODEL_FILE" ] && [ "$(wc -c < "$MODEL_FILE")" -ge "$MIN_BYTES" ]; then
+            echo "Verified face_landmarker.task ($(wc -c < "$MODEL_FILE") bytes)"
+          else
+            echo "WARNING: face_landmarker.task unavailable; eye gestures will report model missing at runtime."
+            rm -f "$MODEL_FILE"
+          fi
+
+      - name: Write .env for Secrets Gradle Plugin
+        env:
+          TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+        run: |
+          CLEAN_KEY="$(printf '%s' "$TAVILY_API_KEY" | tr -d '[:space:]' | sed 's/^"//; s/"$//')"
+          if [ -n "$CLEAN_KEY" ]; then
+            printf 'TAVILY_API_KEY=%s\n' "$CLEAN_KEY" > .env
+            echo "Wrote TAVILY_API_KEY into .env (length=${#CLEAN_KEY})"
+          else
+            touch .env
+            echo "WARNING: TAVILY_API_KEY secret is empty (check secret name/scope or fork PR). Falling back to DuckDuckGo."
+          fi
+
+      # Optional Phase 7 local AARs: drop newest sherpa-onnx v1.x AAR (NOT v2.x) into app/libs/ if desired.
+      - name: Check disk space and clean stale Robolectric temp dirs
+        id: test_env
+        run: |
+          echo "=== Disk usage BEFORE unit tests ==="
+          df -h
+          echo "=== Temp and build directory usage ==="
+          du -sh /tmp app/build app/src/main/assets 2>/dev/null || true
+          STALE_COUNT="$(find /tmp -maxdepth 1 -name 'robolectric-*' 2>/dev/null | wc -l | tr -d ' ')"
+          echo "Stale /tmp/robolectric-* entries found: $STALE_COUNT"
+          if [ "$STALE_COUNT" -gt 0 ]; then
+            find /tmp -maxdepth 1 -name 'robolectric-*' -exec rm -rf {} + 2>/dev/null || true
+            echo "Cleaned stale /tmp/robolectric-* directories."
+          fi
+          TMP_AVAIL_KB="$(df -Pk /tmp | awk 'NR==2 {print $4}')"
+          RUNNER_AVAIL_KB="$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')"
+          echo "Available KB -> /tmp: ${TMP_AVAIL_KB}, RUNNER_TEMP ($RUNNER_TEMP): ${RUNNER_AVAIL_KB}"
+          if [ "${RUNNER_AVAIL_KB:-0}" -ge "${TMP_AVAIL_KB:-0}" ]; then
+            TEST_TMPDIR="$RUNNER_TEMP/kairos-test-tmp"
+          else
+            TEST_TMPDIR="/tmp/kairos-test-tmp"
+          fi
+          rm -rf "$TEST_TMPDIR"
+          mkdir -p "$TEST_TMPDIR"
+          echo "Selected test java.io.tmpdir: $TEST_TMPDIR"
+          echo "test_tmpdir=$TEST_TMPDIR" >> "$GITHUB_OUTPUT"
+
+      - name: Run Unit Tests
+        run: |
+          ./gradlew :app:testDebugUnitTest \
+            --max-workers=1 \
+            --no-parallel \
+            -Dkairos.test.tmpdir="${{ steps.test_env.outputs.test_tmpdir }}" \
+            --stacktrace
+
+      - name: Check disk space and clean test temp dirs
+        if: always()
+        run: |
+          TEST_TMPDIR="${{ steps.test_env.outputs.test_tmpdir }}"
+          echo "=== Disk usage AFTER unit tests ==="
+          df -h
+          echo "=== Remaining Robolectric temp dirs (before cleanup) ==="
+          find /tmp -maxdepth 1 -name 'robolectric-*' -exec du -sh {} + 2>/dev/null || echo "(none in /tmp)"
+          if [ -n "$TEST_TMPDIR" ] && [ -d "$TEST_TMPDIR" ]; then
+            du -sh "$TEST_TMPDIR" 2>/dev/null || true
+            find "$TEST_TMPDIR" -maxdepth 1 -name 'robolectric-*' -exec du -sh {} + 2>/dev/null | head -n 20 || true
+            rm -rf "$TEST_TMPDIR"
+          fi
+          find /tmp -maxdepth 1 -name 'robolectric-*' -exec rm -rf {} + 2>/dev/null || true
+          echo "=== Post-cleanup disk usage ==="
+          df -h / /tmp "$RUNNER_TEMP" 2>/dev/null || df -h
+
+      - name: Build Debug APK
+        run: ./gradlew :app:assembleDebug --stacktrace
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kairos-agent-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
